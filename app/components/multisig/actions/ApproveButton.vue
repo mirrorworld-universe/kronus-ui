@@ -5,19 +5,24 @@ import * as multisig from "@sqds/multisig";
 import { useWallet } from "solana-wallets-vue";
 import { useRefresh } from "~/composables/queries/useRefresh";
 import { useAuthorize } from "~/composables/useWalletConnection";
+import type { ApiTransaction } from "~/utils/backend";
+import { kronusApi, verifyOnChain } from "~/utils/backend";
 
 type ApproveButtonProps = {
   multisigPda: string;
   transactionIndex: number;
-  proposal: multisig.generated.Proposal;
+  proposal: multisig.generated.Proposal | null;
   proposalStatus: string;
   transactionsPageQuery: string;
+  /** The backend's copy of this transaction; checked against chain before signing. */
+  backend: ApiTransaction;
 };
 const props = defineProps<ApproveButtonProps>();
 
 const wallet = useWallet();
 const { walletAddress, connected, openModal, publicKey } = useWalletConnection();
 const connection = connectionManager.getCurrentConnection();
+const { network } = useConnection();
 
 const { isMultisigMember, userCanVote } = await useAuthorize();
 
@@ -31,7 +36,7 @@ const toast = useToast();
 const TRANSACTIONS_QUERY_KEY = computed(() => props.transactionsPageQuery);
 const { refresh } = useRefresh(TRANSACTIONS_QUERY_KEY);
 
-const userAlreadyApproved = computed(() => props.proposal.approved.find(member => member.toBase58() === walletAddress.value));
+const userAlreadyApproved = computed(() => props.proposal?.approved.find(member => member.toBase58() === walletAddress.value));
 const transactionAlreadyExecuted = computed(() => props.proposalStatus.toLowerCase() === "executed");
 
 const pending = ref(false);
@@ -42,6 +47,12 @@ const approveProposal = async () => {
     if (!connected.value || !walletAddress.value || !publicKey.value) {
       openModal();
       throw "Wallet not connected";
+    }
+
+    // Re-read from chain: what the member reviewed must be what they sign for.
+    const live = await verifyOnChain(connection, props.multisigPda, props.transactionIndex, props.backend);
+    if (live.status !== props.proposalStatus) {
+      throw new Error(`On chain this proposal is now ${live.status}, not ${props.proposalStatus}. Refresh and review it again.`);
     }
 
     const bigIntTransactionIndex = BigInt(props.transactionIndex);
@@ -103,9 +114,11 @@ const approveProposal = async () => {
       }
     });
     console.log("successfully approved", signature);
+    await kronusApi.refresh(network.value, props.multisigPda, [props.transactionIndex]);
     await refresh();
   } catch (error: any) {
     console.error(error);
+    if (error instanceof Error) toast.add({ title: "Approval failed", description: error.message, color: "error" });
   } finally {
     pending.value = false;
   }

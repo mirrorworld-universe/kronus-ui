@@ -39,7 +39,7 @@ const { page, goToPage: to, totalTransactions, parsedTransactions, multisigAddre
     </UDashboardPanel>
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5 w-full">
-        <UIcon name="svg-spinners:bars-rotate-fade" class="size-5" />
+        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
         <div class="text-xs">
           Loading Transactions ...
         </div>

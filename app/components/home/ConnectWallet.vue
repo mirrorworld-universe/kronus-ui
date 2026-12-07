@@ -15,7 +15,7 @@ const { isModalOpen, closeModal, availableWallets, connectWallet } = useWalletCo
       v-model:open="isModalOpen"
       description="Connect your wallet to get started with Kronus"
     >
-      <UButton size="lg" icon="i-heroicons-wallet">
+      <UButton size="lg" icon="i-lucide-wallet">
         Connect Wallet
       </UButton>
       <template #content>

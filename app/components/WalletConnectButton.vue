@@ -21,17 +21,17 @@ const truncatedAddress = computed(() => {
 const dropdownItems = [[
   {
     label: "Copy address",
-    icon: "i-heroicons-clipboard",
+    icon: "i-lucide-clipboard",
     onSelect: copyAddress
   },
   {
     label: "Change wallet",
-    icon: "i-heroicons-arrows-right-left",
+    icon: "i-lucide-arrow-left-right",
     onSelect: openModal
   },
   {
     label: "Disconnect",
-    icon: "i-heroicons-power",
+    icon: "i-lucide-power",
     onSelect: disconnectWallet
   }
 ]];
@@ -45,7 +45,7 @@ const dropdownItems = [[
       @click="openModal"
     >
       <UIcon
-        name="i-heroicons-wallet"
+        name="i-lucide-wallet"
         class="mr-2"
       />
       Connect Wallet
@@ -55,7 +55,7 @@ const dropdownItems = [[
       v-else
       :items="dropdownItems"
     >
-      <UButton icon="i-heroicons-wallet" color="primary" variant="outline">
+      <UButton icon="i-lucide-wallet" color="primary" variant="outline">
         {{ truncatedAddress }}
       </UButton>
     </UDropdownMenu>

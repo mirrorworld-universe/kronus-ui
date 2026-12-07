@@ -43,7 +43,7 @@ export const createMultisigSchema = z
   .refine(
     (data) => {
       // Ensure all member addresses are unique
-      const addresses = data.members.map((m) => m.address);
+      const addresses = data.members.map(m => m.address);
       return new Set(addresses).size === addresses.length;
     },
     {
@@ -111,7 +111,7 @@ export const importMultisigSchema = z
   .refine(
     (data) => {
       // Ensure all member addresses are unique
-      const addresses = data.members.map((m) => m.address);
+      const addresses = data.members.map(m => m.address);
       return new Set(addresses).size === addresses.length;
     },
     {
@@ -123,6 +123,9 @@ export const importMultisigSchema = z
 export enum TransactionType {
   Send = "Send",
   Arbitrary = "Arbitrary",
+  /** A config transaction: members, threshold, time lock, spending limits. */
+  Settings = "Settings",
+  Batch = "Batch",
 }
 export enum TransferType {
   VaultToExternal = "VaultToExternal",

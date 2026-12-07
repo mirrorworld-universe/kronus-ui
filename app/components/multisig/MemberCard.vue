@@ -3,6 +3,8 @@ import type { IMember } from "~/types/squads";
 
 const props = defineProps<{
   member: IMember;
+  /** The connected wallet is this member. */
+  you?: boolean;
 }>();
 
 const toast = useToast();
@@ -12,7 +14,7 @@ const copyToClipboard = async (text: string) => {
     await navigator.clipboard.writeText(text);
     toast.add({
       title: "Copied to clipboard!",
-      icon: "line-md:confirm-circle",
+      icon: "i-lucide-circle-check",
       color: "success",
     });
   } catch (err) {
@@ -21,23 +23,12 @@ const copyToClipboard = async (text: string) => {
 };
 
 const truncatedPublicKey = computed(() => truncateMiddle(props.member.public_key));
-
-function handleClickRemoveMember(member: IMember) {
-  console.log("user clicked remove member", member);
-  toast.add({
-    description: "Remove member coming soon",
-    color: "info",
-  });
-}
-
-const { isMultisigMember, userCanPropose } = await useAuthorize();
-const userIsUnauthorized = computed(() => !isMultisigMember.value || !userCanPropose.value);
 </script>
 
 <template>
   <UCard variant="soft">
     <div class="flex flex-col gap-4">
-      <div class="flex flex-shrink-0 justify-start items-start gap-2">
+      <div class="flex flex-wrap items-start gap-2">
         <UBadge
           v-for="(role, i) in member.roles"
           :key="`role-${member.public_key}-${role}-${i}`"
@@ -47,36 +38,34 @@ const userIsUnauthorized = computed(() => !isMultisigMember.value || !userCanPro
         >
           {{ role }}
         </UBadge>
-      </div>
-      <div class="flex gap-3 justify-start items-start">
-        <UAvatar icon="line-md:account-small" />
-        <div class="flex flex-col gap-1 items-center justify-start leading-none">
-          <div class="text-sm leading-none">
-            Member Name
-          </div>
-          <div class="flex justify-start items-center leading-none gap-1 text-xs">
-            <span>
-              {{ truncatedPublicKey }}
-            </span>
-            <UButton
-              class="text-(--ui-muted) hover:text-(--ui-text)"
-              icon="solar:copy-linear"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              @click="() => copyToClipboard(member.public_key)"
-            />
-          </div>
-        </div>
-
-        <UButton
-          class="ml-auto self-end"
-          icon="line-md:person-remove"
-          size="md"
-          color="neutral"
+        <UBadge
+          v-if="!member.roles.length"
+          color="warning"
           variant="soft"
-          :disabled="userIsUnauthorized"
-          @click="() => handleClickRemoveMember(member)"
+          class="rounded-full"
+        >
+          No permissions
+        </UBadge>
+      </div>
+      <div class="flex items-center gap-3">
+        <UAvatar icon="i-lucide-user" />
+        <span class="font-mono text-sm" :title="member.public_key">{{ truncatedPublicKey }}</span>
+        <UBadge
+          v-if="you"
+          color="primary"
+          variant="subtle"
+          size="sm"
+        >
+          You
+        </UBadge>
+        <UButton
+          class="ms-auto text-muted hover:text-default"
+          icon="i-lucide-copy"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          aria-label="Copy address"
+          @click="() => copyToClipboard(member.public_key)"
         />
       </div>
     </div>

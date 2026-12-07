@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { createAssociatedTokenAccountInstruction, createTransferInstruction, getAssociatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { createAssociatedTokenAccountInstruction, createTransferCheckedInstruction, getAssociatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { useWallet } from "solana-wallets-vue";
 import type { IVault } from "~/types/squads";
-import { TransactionType, TransferAssetType, TransferType } from "~~/server/validations/schemas";
+import { TransactionType, TransferAssetType, TransferType } from "~/utils/schemas";
+import { useAccountBalancesData } from "~/composables/queries/useVaultBalances";
+import { describeValue } from "~/utils/token-balances";
 
 const router = useRouter();
 const route = useRoute();
@@ -48,18 +50,11 @@ const vaults = computed(() => (data.value || []).map(vault => ({
 
 const sendingItems = computed(() => vaults.value.map((vault) => {
   const vaultTokens = useNuxtData<FormattedTokenBalanceWithPrice[]>(keys.tokenBalances(vault.value, network.value))?.data.value || [];
-  const vaultTokensValue = vaultTokens.reduce((acc, curr) => acc + curr.tokenValue, 0);
   return {
     ...vault,
     tokens: vaultTokens,
     truncatedVaultAddress: truncateMiddle(vault.value),
-    vaultTokensValue: Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      currencySign: "standard",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 3,
-    }).format(vaultTokensValue)
+    vaultTokensValue: describeValue(vaultTokens).label,
   };
 }));
 
@@ -72,11 +67,11 @@ const sendingVaultTokensList = computed(() => (sendingValue.value?.tokens || [])
 })));
 const sendingVaultTokenValue = ref(sendingVaultTokensList.value[0]);
 
-const amountHelperText = computed(() => sendingVaultTokenValue.value ? `Balance: ${sendingVaultTokenValue.value?.uiAmount} $${sendingVaultTokenValue.value?.symbol}` : undefined);
+const amountHelperText = computed(() => sendingVaultTokenValue.value ? `Balance: ${sendingVaultTokenValue.value?.uiAmount} ${sendingVaultTokenValue.value?.symbol}` : undefined);
 
 watchEffect(() => {
   (vaults.value || []).forEach((vault) => {
-    useAsyncData(keys.tokenBalances(vault.value, network.value), () => $fetch(`/api/balances/${vault.value}`));
+    useAccountBalancesData(vault.value, network.value);
   });
 });
 
@@ -85,6 +80,35 @@ const sendTokenData = reactive({
   amount: 0,
   note: ""
 });
+
+// Checks shown under the fields; Initiate stays off until they pass.
+const recipientError = computed(() => {
+  const to = sendTokenData.receipientAddress.trim();
+  if (!to) return undefined;
+  try {
+    if (new PublicKey(to).toBase58() !== to) throw new Error("not canonical");
+  } catch {
+    return "That isn't a valid Sonic SVM address.";
+  }
+  if (to === sendingValue.value?.value) return "That's the account you're sending from.";
+  return undefined;
+});
+
+const amountError = computed(() => {
+  const token = sendingVaultTokenValue.value;
+  if (!token || sendTokenData.amount === null || String(sendTokenData.amount).trim() === "" || Number(sendTokenData.amount) === 0) return undefined;
+  let units: bigint;
+  try {
+    units = toBaseUnits(sendTokenData.amount, token.decimals);
+  } catch (error: any) {
+    return error.message as string;
+  }
+  if (/^\d+$/.test(token.amount) && units > BigInt(token.amount)) return `That's more than the account holds (${token.uiAmount} ${token.symbol}).`;
+  return undefined;
+});
+
+const canInitiate = computed(() =>
+  !!sendTokenData.receipientAddress.trim() && Number(sendTokenData.amount) > 0 && !recipientError.value && !amountError.value);
 
 const sendTokenPayload = computed(() => ({
   fromAddress: sendingValue.value!.value,
@@ -133,10 +157,11 @@ async function proposeSendTokenTransaction() {
     const isSOL = sendTokenPayload.value.token.value.symbol === "SOL";
 
     let tokenMint: PublicKey;
-    let amountToSend: number;
+    let amountToSend: bigint;
 
     if (isSOL) {
-      const lamportsToSend = sendTokenPayload.value.amount * LAMPORTS_PER_SOL;
+      // Exact integer conversion: amount * 1e9 in floating point can be off by a lamport.
+      const lamportsToSend = toBaseUnits(sendTokenPayload.value.amount, 9);
       console.log("lamportsToSend", {
         amount: sendTokenPayload.value.amount,
         lamportsToSend
@@ -151,7 +176,7 @@ async function proposeSendTokenTransaction() {
     } else {
       const tokenDecimals = sendTokenPayload.value.token.value.decimals;
       tokenMint = new PublicKey(sendTokenPayload.value.token.value.mint);
-      amountToSend = sendTokenPayload.value.amount * 10 ** tokenDecimals;
+      amountToSend = toBaseUnits(sendTokenPayload.value.amount, tokenDecimals);
       const tokenProgram = sendTokenPayload.value.token.value.tokenProgram === "Token-2022 Program" ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
 
       // Get the associated token account address for the source (vault)
@@ -191,11 +216,15 @@ async function proposeSendTokenTransaction() {
         tx.add(createATAInstruction);
       }
 
-      const SPLTokenTransferInstruction = createTransferInstruction(
+      // TransferChecked names the mint and decimals in the instruction, so the amount and token are
+      // readable from the transaction itself (and checked before anyone signs). Token-2022 needs it.
+      const SPLTokenTransferInstruction = createTransferCheckedInstruction(
         sourceTokenAccount, // Source token account
+        tokenMint, // Mint
         destinationTokenAccount, // Destination token account
         new PublicKey(sendingVaultPublicKey), // Owner of source token account
         amountToSend,
+        tokenDecimals,
         [], // Additional signers
         tokenProgram
       );
@@ -233,7 +262,8 @@ async function proposeSendTokenTransaction() {
   } catch (error: any) {
     console.error(error);
     toast.add({
-      title: `Could not initiate send token`,
+      title: "Couldn't propose the transfer",
+      color: "error",
       description: error.message
     });
   } finally {
@@ -257,7 +287,7 @@ async function proposeSendTokenTransaction() {
         <UModal title="Send to a Sonic SVM address" :ui="{ footer: 'justify-end' }">
           <UCard variant="soft">
             <div class="flex items-start justify-start gap-3 text-ui-highlighted">
-              <UIcon name="material-symbols:arrow-outward-rounded" class="size-6" />
+              <UIcon name="i-lucide-arrow-up-right" class="size-6" />
               <div class="flex flex-col gap-1 justify-start items-start">
                 <div>Send to a wallet</div>
                 <div class="text-(--ui-text-muted) text-xs">
@@ -292,21 +322,15 @@ async function proposeSendTokenTransaction() {
                 label="Recipient"
                 class="w-full"
                 size="lg"
+                :error="recipientError"
                 required
               >
                 <UInput v-model="sendTokenData.receipientAddress" class="w-full" placeholder="Enter the recipient address" />
                 <template #help>
-                  <UAlert
-                    class="bg-transparent w-full px-0 opacity-80 py-0"
-                    :ui="{
-                      description: 'text-xs text-warning',
-                      icon: 'size-4 text-warning'
-                    }"
-                    color="warning"
-                    variant="ghost"
-                    description="Some CEXs do not recognize transfers from Squads multisigs, if sending assets to a CEX make sure to send a test transaction first."
-                    icon="i-lucide-info"
-                  />
+                  <p class="flex items-start gap-1.5 text-xs text-warning">
+                    <UIcon name="i-lucide-info" class="size-4 shrink-0" />
+                    Some exchanges don't recognise transfers from a Squads multisig. If you're sending to an exchange, send a small test amount first.
+                  </p>
                 </template>
               </UFormField>
               <hr>
@@ -315,9 +339,10 @@ async function proposeSendTokenTransaction() {
                 class="w-full"
                 size="lg"
                 :help="amountHelperText"
+                :error="amountError"
                 required
               >
-                <UButtonGroup class="w-full" size="xl">
+                <UFieldGroup class="w-full" size="xl">
                   <UInput
                     v-model="sendTokenData.amount"
                     placeholder="Enter Amount"
@@ -339,7 +364,7 @@ async function proposeSendTokenTransaction() {
                       <span>{{ item.symbol }}</span>
                     </template>
                   </USelectMenu>
-                </UButtonGroup>
+                </UFieldGroup>
               </UFormField>
 
               <UFormField
@@ -362,6 +387,8 @@ async function proposeSendTokenTransaction() {
               color="neutral"
               variant="solid"
               size="xl"
+              :loading="pending"
+              :disabled="pending || !canInitiate"
               @click="proposeSendTokenTransaction"
             />
           </template>
@@ -370,7 +397,7 @@ async function proposeSendTokenTransaction() {
         <!-- Transfer between vaults -->
         <!-- <UCard variant="soft">
           <div class="flex items-start justify-start gap-3 text-ui-highlighted">
-            <UIcon name="material-symbols:arrow-range-rounded" class="size-6" />
+            <UIcon name="i-lucide-arrow-left-right" class="size-6" />
             <div class="flex flex-col gap-1 justify-start items-start">
               <div>Transfer between vault accounts</div>
               <div class="text-(--ui-text-muted) text-xs">

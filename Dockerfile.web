@@ -1,0 +1,30 @@
+# The web app: `nuxt generate` builds it as static files, and deploy/serve.ts serves them with the
+# security headers. sonic-k8s-cluster's release workflow builds this as kronus-ui/web.
+#
+# One image runs in staging and production. The build carries a placeholder for the API's address,
+# and the server writes API_BASE (set in the cluster chart) in its place when it starts.
+
+# Nuxt's build runs on Node, as it does locally; Bun only installs the packages.
+FROM node:24-bookworm-slim AS build
+COPY --from=oven/bun:1.2.19-slim /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /app
+COPY package.json bun.lock ./
+# --ignore-scripts skips the postinstall `nuxt prepare` (generate runs it) and every package's own
+# install scripts.
+RUN bun install --frozen-lockfile --ignore-scripts
+COPY nuxt.config.ts tsconfig.json ./
+COPY public ./public
+COPY app ./app
+RUN NUXT_PUBLIC_API_BASE=__KRONUS_API_BASE__ bun run generate
+
+FROM oven/bun:1.2.19-slim
+WORKDIR /app
+# The cluster runs pods as uid 1000 with a read-only root filesystem and /tmp as an emptyDir,
+# so Bun's transpiler cache is off.
+ENV NODE_ENV=production \
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+COPY deploy/serve.ts ./serve.ts
+COPY --from=build /app/.output/public ./public
+USER 1000:1000
+EXPOSE 8080
+ENTRYPOINT ["bun", "serve.ts", "public"]

@@ -116,10 +116,12 @@ const onSubmit = handleSubmit(async (formValues) => {
   try {
     isLoading.value = true;
 
-    const { signature, multisigAddress } = await createMultisig(
+    const { signature, multisigAddress, labelError } = await createMultisig(
       wallet,
       wallet.publicKey.value!,
-      wallet.publicKey.value!,
+      // No config authority: changing members, threshold or time lock needs the multisig's own vote.
+      // (With one, that single key could rewrite the multisig without any vote.)
+      null,
       // No timelock
       0,
       values.members.map(mem => ({
@@ -127,7 +129,8 @@ const onSubmit = handleSubmit(async (formValues) => {
         permissions: types.Permissions.all()
       })),
       values.threshold,
-      wallet.publicKey.value,
+      // Rent collector: the multisig's main account
+      null,
       name.value,
       description.value,
       `Create multisig for ${wallet.publicKey.value?.toBase58()} at ${Date.now()}`
@@ -138,6 +141,13 @@ const onSubmit = handleSubmit(async (formValues) => {
 
     console.log("Created multisig at address", multisigAddress);
     console.log("Hash", signature);
+    if (labelError) {
+      toast.add({
+        title: "Multisig created; its name wasn't saved",
+        description: `${labelError}. A member can set the name later.`,
+        color: "warning"
+      });
+    }
 
     emit("created");
     emitter.emit("multisigs:refresh");
@@ -171,7 +181,7 @@ const onSubmit = handleSubmit(async (formValues) => {
         variant: "soft",
         onClick: (e) => {
           e?.stopPropagation();
-          window.open(`https://explorer.sonic.game/tx/${signature}`);
+          window.open(explorerUrl("tx", signature));
         }
       }]
     });
@@ -244,10 +254,10 @@ const emit = defineEmits(["cancel", "created"]);
             <h3 class="font-semibold text-3xl">
               Secure your Sonic SVM assets with ease.
             </h3>
-            <div class="text-secondary-100">
+            <div class="text-muted">
               Give your Multisig a name. You can always adjust the Multisig details later
             </div>
-            <NuxtLink to="/import" class="text-xs underline decoration-dashed transition-colors text-primary-100 underline-offset-3 hover:text-primary flex items-center gap-1">
+            <NuxtLink to="/import" class="text-xs underline decoration-dashed transition-colors text-muted underline-offset-3 hover:text-primary flex items-center gap-1">
               Already have a multisig? Import it instead.
             </NuxtLink>
           </div>
@@ -260,40 +270,35 @@ const emit = defineEmits(["cancel", "created"]);
             </template>
 
             <div class="w-full flex flex-col justify-center space-y-4 text-center">
-              <UInput
-                v-model="name"
-                name="name"
-                variant="soft"
-                placeholder="Multisig name"
-                :ui="{ trailing: 'pe-1' }"
-                size="xl"
-              >
-                <template v-if="formErrors?.name" #help>
-                  <span class="text-red-500">{{ formErrors.name }}</span>
-                </template>
-              </UInput>
+              <UFormField name="name" class="w-full" :error="formErrors?.name">
+                <UInput
+                  v-model="name"
+                  name="name"
+                  class="w-full"
+                  variant="soft"
+                  placeholder="Multisig name"
+                  :ui="{ trailing: 'pe-1' }"
+                  size="xl"
+                />
+              </UFormField>
               <UFormField label="Network" class="w-full">
-              <USelect
-                v-model="network"
-                :items="networkOptions.map(option => option.value)"
-                variant="soft"
-                placeholder="Select network"
-                class="w-full"
-              />
+                <USelect
+                  v-model="network"
+                  :items="networkOptions.map(option => option.value)"
+                  variant="soft"
+                  placeholder="Select network"
+                  class="w-full"
+                />
               </UFormField>
 
-              <UFormField label="Multisig description" class="w-full">
+              <UFormField label="Multisig description" class="w-full" :error="formErrors?.description">
                 <UInput
                   v-model="description"
                   name="description"
                   class="w-full"
                   variant="soft"
                   placeholder="Description (max 64 characters)"
-                >
-                  <template v-if="formErrors?.description" #help>
-                    <span class="text-red-500">{{ formErrors.description }}</span>
-                  </template>
-                </UInput>
+                />
               </UFormField>
             </div>
 
@@ -317,7 +322,7 @@ const emit = defineEmits(["cancel", "created"]);
             <h3 class="font-semibold text-3xl">
               And Members and configure your multisig security
             </h3>
-            <div class="text-secondary-100">
+            <div class="text-muted">
               Add your team members and set threshold
             </div>
           </div>
@@ -370,7 +375,7 @@ const emit = defineEmits(["cancel", "created"]);
                 </div>
               </div>
 
-              <UButton variant="ghost" icon="i-heroicons-plus" @click="addMember">
+              <UButton variant="ghost" icon="i-lucide-plus" @click="addMember">
                 Add Member
               </UButton>
 
@@ -391,7 +396,7 @@ const emit = defineEmits(["cancel", "created"]);
                 <h3 class="text-base font-medium">
                   Set confirmation threshold
                 </h3>
-                <div class="text-secondary-50 text-xs">
+                <div class="text-muted text-xs">
                   Number of confirmations required ({{ threshold }} out of {{ nonEmptyMembers }})
                 </div>
               </div>
@@ -431,7 +436,7 @@ const emit = defineEmits(["cancel", "created"]);
             <h3 class="font-semibold text-3xl">
               Review and confirm
             </h3>
-            <div class="text-secondary-100">
+            <div class="text-muted">
               One last look at the selected parameters before the Multisig is deployed
             </div>
           </div>
@@ -462,7 +467,7 @@ const emit = defineEmits(["cancel", "created"]);
                       <span class="text-3xl">{{ nonEmptyMembers }}</span>
                       <UIcon name="i-lucide-users" class="text-xl" />
                     </div>
-                    <div class="text-secondary-100">
+                    <div class="text-muted">
                       Members
                     </div>
                   </UCard>
@@ -472,7 +477,7 @@ const emit = defineEmits(["cancel", "created"]);
                       <span class="text-3xl">{{ threshold }}/{{ nonEmptyMembers }}</span>
                       <UIcon name="i-lucide-shield" class="text-xl" />
                     </div>
-                    <div class="text-secondary-100">
+                    <div class="text-muted">
                       Threshold
                     </div>
                   </UCard>
@@ -481,7 +486,7 @@ const emit = defineEmits(["cancel", "created"]);
                     <div class="flex items-center gap-2">
                       <span class="text-3xl">~0.0530</span>
                     </div>
-                    <div class="text-secondary-100 ">
+                    <div class="text-muted ">
                       Deploy fee
                     </div>
                   </UCard>
@@ -494,7 +499,7 @@ const emit = defineEmits(["cancel", "created"]);
                 color="neutral"
                 variant="soft"
                 :ui="{
-                  description: 'text-secondary-100 text-xs'
+                  description: 'text-muted text-xs'
                 }"
               >
                 <template #description>

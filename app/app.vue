@@ -2,7 +2,7 @@
 const colorMode = useColorMode();
 
 const color = computed(() =>
-  colorMode.value === "dark" ? "#1b1718" : "white"
+  colorMode.value === "dark" ? "#09090b" : "white"
 );
 
 useHead({
@@ -41,7 +41,7 @@ useSeoMeta({
       </NuxtLayout>
       <template #fallback>
         <div class="h-screen flex flex-col justify-center items-center gap-5">
-          <UIcon name="svg-spinners:bars-rotate-fade" class="size-5" />
+          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
           <div class="text-xs">
             Loading
           </div>

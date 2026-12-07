@@ -1,27 +1,16 @@
-import type { Connection } from "@solana/web3.js";
-import { PublicKey } from "@solana/web3.js";
-import * as multisig from "@sqds/multisig";
-import type { z } from "zod";
+import type * as multisig from "@sqds/multisig";
 import { useGenesisVault } from "./useGenesisVault";
-import { useRefresh } from "./useRefresh";
 import type { IMultisig } from "~/types/squads";
-import type { Database } from "~~/server/schema.gen";
-import type { createTransactionSchema } from "~~/server/validations/schemas";
-import { TransactionType } from "~~/server/validations/schemas";
+import { FINAL_STATUSES, fetchMultisigByVault, kronusApi, toTransactionQueryResult } from "~/utils/backend";
 import { keys } from "~/utils/state.keys";
 
 export const TRANSACTIONS_PER_PAGE = 24;
 
-type MetadataField = z.infer<typeof createTransactionSchema>["metadata"];
-
-export type TransactionQueryResult = {
-  transactionPda: [PublicKey, number];
-  proposalPda: [PublicKey, number];
-  proposal: multisig.generated.Proposal;
-  transaction: multisig.generated.VaultTransaction;
-  index: bigint;
-  __metadata: MetadataField;
-};
+/**
+ * One row: SDK-shaped `proposal`/`transaction` (null when closed), `__metadata` read from the message,
+ * `__status` for rows without a live proposal, and `__backend`, the API's full record.
+ */
+export type TransactionQueryResult = ReturnType<typeof toTransactionQueryResult>;
 
 function SerializableBigInt(val: bigint) {
   return Object.assign(BigInt(val), {
@@ -37,28 +26,23 @@ export async function useTransactions() {
 
   const { network } = useConnection();
 
+  // The multisig as the backend sees it. The layout loads the same key; loading it here too makes a
+  // direct visit to this page work.
   const MULTISIG_QUERY_KEY = computed(() => keys.multisig(genesisVault.value, network.value));
+  if (!useNuxtData<IMultisig>(MULTISIG_QUERY_KEY.value).data.value) {
+    await useAsyncData(MULTISIG_QUERY_KEY.value, () => fetchMultisigByVault(network.value, genesisVault.value));
+  }
   const __multisig = computed(
     () => useNuxtData<IMultisig>(MULTISIG_QUERY_KEY.value).data.value
   );
   const multisigAddress = computed(() => __multisig.value?.id || "");
 
+  // The on-chain account, once a page has loaded it, may be newer than the backend's copy.
   const ONCHAIN_MULTISIG_QUERY_KEY = computed(() =>
     keys.onchainMultisig(multisigAddress.value, network.value)
   );
-  const { data: multisig } = useNuxtData<multisig.generated.Multisig>(
+  const { data: onchainMultisig } = useNuxtData<multisig.generated.Multisig>(
     ONCHAIN_MULTISIG_QUERY_KEY.value
-  );
-  const { refresh } = await useRefresh(ONCHAIN_MULTISIG_QUERY_KEY);
-
-  watchOnce(
-    multisig,
-    async (multisigData) => {
-      if (!multisigData) await refresh();
-    },
-    {
-      immediate: true,
-    }
   );
 
   const pageParam = computed(() => route.query.page as string);
@@ -70,9 +54,14 @@ export async function useTransactions() {
     return _page;
   });
 
-  const totalTransactions = computed(() =>
-    Number(multisig.value ? multisig.value.transactionIndex : 0)
-  );
+  const totalTransactions = computed(() => Math.max(
+    Number(onchainMultisig.value?.transactionIndex ?? 0),
+    __multisig.value?.transactionIndex ?? 0
+  ));
+  const staleTransactionIndex = computed(() => Math.max(
+    Number(onchainMultisig.value?.staleTransactionIndex ?? 0),
+    __multisig.value?.staleTransactionIndex ?? 0
+  ));
   const totalPages = computed(() =>
     Math.ceil(totalTransactions.value / TRANSACTIONS_PER_PAGE)
   );
@@ -95,55 +84,22 @@ export async function useTransactions() {
     })
   );
 
-  const connection = connectionManager.getCurrentConnection();
-
+  // One backend call per page (it used to be two RPC calls per transaction).
   const { data: latestTransactions } = await useAsyncData(
     TRANSACTIONS_PAGE_QUERY_KEY.value,
     async () => {
-      if (!multisigAddress.value) return null;
-
+      if (!multisigAddress.value || startIndex.value < 1) return [];
       try {
-        const multisigPda = new PublicKey(multisigAddress.value);
-        const results: TransactionQueryResult[] = [];
-
-        for (let i = 0; i <= startIndex.value - endIndex.value; i++) {
-          const index = BigInt(startIndex.value - i);
-          const transaction = await fetchTransactionData(
-            connection,
-            multisigPda,
-            index,
-            SQUADS_V4_PROGRAM_ID
-          );
-          // @ts-expect-error doesnt't check null
-          results.push(transaction);
-        }
-
-        const transactionsMetadata = await $fetch<
-          Database["public"]["Tables"]["transactions"]["Row"][]
-        >(`/api/vaults/${multisigAddress.value}/transactions?network=${network.value}`);
-        const metadataCache: Record<
-          string,
-          (typeof transactionsMetadata)[number]
-        > = {};
-        for (let i = 0; i < transactionsMetadata.length; i++) {
-          const tx = transactionsMetadata[i]!;
-          metadataCache[tx.transaction_pda] = tx;
-        }
-
-        return results.map((result) => ({
-          ...result,
-          ...(metadataCache[result.transactionPda[0].toBase58()]
-            ? {
-                __metadata: metadataCache[result.transactionPda[0].toBase58()]!
-                  .metadata as MetadataField,
-              }
-            : {
-                __metadata: {
-                  type: TransactionType.Arbitrary,
-                } as MetadataField,
-              }),
-        }));
-      } catch {
+        const rows = await kronusApi.transactions(network.value, multisigAddress.value, {
+          limit: TRANSACTIONS_PER_PAGE,
+          before: startIndex.value + 1,
+          full: true,
+        });
+        return rows
+          .filter(t => t.index >= endIndex.value)
+          .map(t => toTransactionQueryResult(multisigAddress.value, t));
+      } catch (error) {
+        console.error("Failed to load transactions", error);
         return undefined;
       }
     }
@@ -151,7 +107,7 @@ export async function useTransactions() {
 
   const cachedlatestTransactions = computed(
     () =>
-      useNuxtData<(TransactionQueryResult & { __metadata: MetadataField })[]>(
+      useNuxtData<TransactionQueryResult[]>(
         TRANSACTIONS_PAGE_QUERY_KEY.value
       ).data.value
   );
@@ -159,19 +115,25 @@ export async function useTransactions() {
   const transactions = computed(() =>
     (cachedlatestTransactions.value || latestTransactions.value || []).map(
       (transaction) => {
+        const status = transaction.proposal?.status.__kind ?? transaction.__status;
+        // Stale only blocks voting. An approved vault transaction stays executable when stale, so it
+        // keeps showing as ready; an approved config transaction can't execute once stale.
+        const executableAnyway = status === "Approved" && transaction.__backend.kind === "vault";
         return {
           ...transaction,
           proposal: transaction.proposal,
           transactionPda: transaction.transactionPda[0].toBase58(),
           proposalPda: transaction.proposalPda[0].toBase58(),
           index: SerializableBigInt(transaction.index),
+          __stale: Number(transaction.index) <= staleTransactionIndex.value
+            && !FINAL_STATUSES.has(status) && status !== "Closed" && !executableAnyway,
         };
       }
     )
   );
 
   const parsedTransactions = computed(() =>
-    transactions.value.map((transaction) => ({
+    transactions.value.map(transaction => ({
       ...transaction,
       __parsed: classifyAndExtractTransaction(transaction),
     }))
@@ -195,47 +157,4 @@ export async function useTransactions() {
     multisigAddress,
     TRANSACTIONS_PAGE_QUERY_KEY,
   };
-}
-
-// export type TransactionsType = Awaited<ReturnType<Awaited<typeof useTransactions>>>["transactions"];
-
-/** Fetch transaction data */
-async function fetchTransactionData(
-  connection: Connection,
-  multisigPda: PublicKey,
-  index: bigint,
-  programId: PublicKey
-) {
-  const transactionPda = multisig.getTransactionPda({
-    multisigPda,
-    index,
-    programId,
-  });
-  const proposalPda = multisig.getProposalPda({
-    multisigPda,
-    transactionIndex: index,
-    programId,
-  });
-
-  let proposal;
-  try {
-    proposal = await multisig.accounts.Proposal.fromAccountAddress(
-      connection,
-      proposalPda[0]
-    );
-  } catch {
-    proposal = null;
-  }
-
-  let transaction;
-  try {
-    transaction = await multisig.accounts.VaultTransaction.fromAccountAddress(
-      connection,
-      transactionPda[0]
-    );
-  } catch {
-    transaction = null;
-  }
-
-  return { transactionPda, transaction, proposalPda, proposal, index };
 }

@@ -5,7 +5,10 @@ import * as multisig from "@sqds//multisig";
 import { PublicKey } from "@solana/web3.js";
 import type { IVault } from "@/types/squads";
 import { useRefresh } from "~/composables/queries/useRefresh";
+import { useVaultBalances } from "~/composables/queries/useVaultBalances";
 import { keys } from "@/utils/state.keys";
+import { kronusLabels } from "~/utils/backend";
+import { describeValue } from "~/utils/token-balances";
 
 const UButton = resolveComponent("UButton");
 const NuxtLink = resolveComponent("NuxtLink");
@@ -23,6 +26,8 @@ type TransformedVault = {
   address: string;
   vault_index: number;
   tokens: FormattedTokenBalanceWithPrice[];
+  loading: boolean;
+  failed: boolean;
   weight: number;
   vaultTokensValue: string;
 };
@@ -45,24 +50,28 @@ const vaults = computed(() => (data.value || []).map(vault => ({
 })).sort((a, b) => a.vault_index - b.vault_index));
 
 // ====== Vaults Token Balances ======
+const { balances, loading: balancesLoading } = useVaultBalances(() => vaults.value.map(v => v.address));
+
 const vaultsWithTokenBalances = computed(() => vaults.value.map((vault) => {
-  const vaultTokens = useNuxtData<FormattedTokenBalanceWithPrice[]>(keys.tokenBalances(vault.address, network.value))?.data.value || [];
-  const vaultTokensValue = vaultTokens.reduce((acc, curr) => acc + curr.tokenValue, 0);
+  const b = balances.value[vault.address];
+  const vaultTokens = b?.tokens ?? [];
+  const value = describeValue(vaultTokens);
   return {
     ...vault,
     tokens: vaultTokens,
-    __rawValue: vaultTokensValue,
-    vaultTokensValue: Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      currencySign: "standard",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 3,
-    }).format(vaultTokensValue)
+    loading: b?.loading ?? true,
+    failed: b?.failed ?? false,
+    __rawValue: value.usd ?? 0,
+    __complete: value.complete,
+    vaultTokensValue: value.label,
   };
 }));
 
 const vaultsWithWeightedTokenBalances = computed(() => calculateWeights(vaultsWithTokenBalances.value, "__rawValue"));
+// Shares of the total mean something only when every account's value is known.
+const weightsKnown = computed(() => !balancesLoading.value
+  && vaultsWithTokenBalances.value.every(v => v.__complete)
+  && vaultsWithTokenBalances.value.some(v => v.__rawValue > 0));
 
 // ====== Vaults Token Balances ======
 
@@ -79,7 +88,7 @@ const copyToClipboard = async (text: string) => {
     await navigator.clipboard.writeText(text);
     toast.add({
       title: "Copied!",
-      icon: "line-md:confirm-circle",
+      icon: "i-lucide-circle-check",
       color: "success",
     });
   } catch (err) {
@@ -88,6 +97,7 @@ const copyToClipboard = async (text: string) => {
 };
 
 const UAvatar = resolveComponent("UAvatar");
+const USkeleton = resolveComponent("USkeleton");
 const UProgress = resolveComponent("UProgress");
 const UIcon = resolveComponent("UIcon");
 
@@ -99,18 +109,18 @@ const columns = computed<TableColumn<TransformedVault>[]>(() => ([
       return h("span", {
         class: "flex flex-col gap-1",
       }, [
-        h(NuxtLink, { class: "text-(--ui-text)", to: `/squads/${genesisVault.value}/treasury/${row.getValue("address")}?network=${network.value}` }, () => row.original.name),
+        h(NuxtLink, { class: "font-medium text-highlighted", to: `/squads/${genesisVault.value}/treasury/${row.getValue("address")}?network=${network.value}` }, () => row.original.name),
         h("div", { class: "flex justify-start items-center gap-2 text-xs" }, [
           h("a", {
             href: createSolanaExplorerUrl(row.getValue("address")),
             target: "_blank",
-            class: "underline decoration-dashed transition-colors underline-offset-3 hover:text-primary flex items-center gap-1"
+            class: "font-mono text-muted transition-colors hover:text-highlighted flex items-center gap-1"
           }, [
             truncateMiddle(row.getValue("address")),
-            h(UIcon, { name: "material-symbols:arrow-outward-rounded" })
+            h(UIcon, { name: "i-lucide-arrow-up-right" })
           ]),
           h(UButton, {
-            icon: "solar:copy-linear", size: "xs", color: "neutral", variant: "ghost",
+            icon: "i-lucide-copy", size: "xs", color: "neutral", variant: "ghost",
             onClick: () => copyToClipboard(row.getValue("address")),
             class: "text-(--ui-muted) hover:text-(--ui-text)"
           })
@@ -122,6 +132,8 @@ const columns = computed<TableColumn<TransformedVault>[]>(() => ([
     accessorKey: "vaultTokensValue",
     header: "Balance",
     cell: ({ row }) => {
+      if (row.original.loading) return h(USkeleton, { class: "h-4 w-28" });
+      if (row.original.failed) return h("span", { class: "text-sm text-error" }, "Couldn't load");
       return h("div", {
         class: "flex flex-col gap-1"
       }, [
@@ -159,6 +171,7 @@ const columns = computed<TableColumn<TransformedVault>[]>(() => ([
     accessorKey: "weight",
     header: "Weight",
     cell: ({ row }) => {
+      if (!weightsKnown.value) return h("div", { class: "text-sm text-(--ui-text-muted)" }, "—");
       return h("div", {
         class: "flex flex-col gap-1"
       }, [
@@ -179,7 +192,8 @@ async function handleCreateAccount() {
   try {
     isPending.value = true;
 
-    const nextVaultIndex = (Math.max(...(vaults.value || []).map(v => v.vault_index)) || 0) + 1;
+    // Vault 0 always exists, even when the list is empty.
+    const nextVaultIndex = Math.max(0, ...(vaults.value || []).map(v => v.vault_index)) + 1;
 
     const [nextVaultPublicKey] = multisig.getVaultPda({
       index: nextVaultIndex,
@@ -187,30 +201,24 @@ async function handleCreateAccount() {
       programId: SQUADS_V4_PROGRAM_ID,
     });
 
-    const result = await $fetch(`/api/vaults/${props.multisigAddress}?network=${network.value}`, {
-      method: "POST",
-      body: {
-        vault_index: nextVaultIndex,
-        name: newAccountName.value,
-        public_key: nextVaultPublicKey.toBase58()
-      }
-    });
-
-    if (result?.publicKey) {
-      toast.add({
-        description: "Vault created!",
-        color: "success"
-      });
-      await refresh();
-    }
-  } catch (error: any) {
+    // Every vault index already exists on chain; adding an account means naming the next one. The
+    // wallet signs a plain message (not a transaction), accepted from members only.
+    await kronusLabels.setVaultLabel(network.value, props.multisigAddress, nextVaultIndex, newAccountName.value.trim());
     toast.add({
-      title: "Error creating Vault",
+      description: `Account ${nextVaultIndex} added: ${truncateMiddle(nextVaultPublicKey.toBase58())}`,
+      color: "success"
+    });
+    newAccountName.value = "";
+    isAddAccountModalOpen.value = false;
+    await refresh();
+  } catch (error: any) {
+    // Keep the dialog and the name, so the member can retry (for example with another wallet).
+    toast.add({
+      title: "Couldn't add the account",
       description: error.message,
       color: "error"
     });
   } finally {
-    newAccountName.value = "";
     isPending.value = false;
   }
 }
@@ -226,6 +234,7 @@ async function handleCreateAccount() {
 
         <UButton
           icon="i-lucide-refresh-cw"
+          aria-label="Refresh accounts"
           size="xs"
           color="neutral"
           variant="ghost"
@@ -240,7 +249,7 @@ async function handleCreateAccount() {
         description="Add a new vault account to your multisig"
         :ui="{ footer: 'justify-end' }"
       >
-        <UButton leading-icon="line-md:plus" :loading="isPending">
+        <UButton leading-icon="i-lucide-plus" :loading="isPending">
           Add Account
         </UButton>
 
@@ -257,7 +266,13 @@ async function handleCreateAccount() {
             variant="outline"
             @click="isAddAccountModalOpen = false"
           />
-          <UButton label="Finish" color="neutral" @click="handleCreateAccount" />
+          <UButton
+            label="Finish"
+            color="neutral"
+            :loading="isPending"
+            :disabled="isPending || !newAccountName.trim()"
+            @click="handleCreateAccount"
+          />
         </template>
       </UModal>
     </div>
@@ -267,10 +282,10 @@ async function handleCreateAccount() {
     </UCard> -->
 
     <div v-if="pending" class="flex justify-center py-8">
-      <UIcon name="line-md:loading-twotone-loop" class="size-4" />
+      <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
     </div>
 
-    <div v-else-if="vaultsWithTokenBalances.length === 0" class="text-center py-8 text-secondary-100">
+    <div v-else-if="vaultsWithTokenBalances.length === 0" class="text-center py-8 text-muted">
       No vaults found for this multisig
     </div>
 

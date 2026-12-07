@@ -19,6 +19,8 @@ type TransformedToken = {
   uiAmount: number;
   tokenAccount: string;
   tokenValue: number;
+  /** False when no price is known: the value is unknown, not $0. */
+  priced: boolean;
   weight: number;
 };
 
@@ -46,10 +48,14 @@ const tokens = computed<TransformedToken[]>(() => calculateWeights((data.value |
   uiAmount: token.uiAmount,
   tokenAccount: token.address,
   image: token.metadata?.image,
-  tokenValue: token.tokenValue
+  tokenValue: token.tokenValue,
+  priced: token.priced,
 })), "tokenValue"));
+// Shares of the account's value mean something only when every token held has a price.
+const weightsKnown = computed(() => tokens.value.every(t => t.priced || t.uiAmount <= 0)
+  && tokens.value.some(t => t.tokenValue > 0));
 
-const currentVault = computed(() => (vaults.value || []).find(v => v.public_key === vaultAccount.value));
+const currentVault = computed(() => (vaults.value || []).find(v => v.publicKey === vaultAccount.value));
 
 function truncateMiddle(input: string) {
   if (!input) return input;
@@ -65,7 +71,7 @@ const copyToClipboard = async (text: string) => {
     await navigator.clipboard.writeText(text);
     toast.add({
       title: "Copied!",
-      icon: "line-md:confirm-circle",
+      icon: "i-lucide-circle-check",
       color: "success",
     });
   } catch (err) {
@@ -80,13 +86,19 @@ function handleClickSendToken(token: TransformedToken) {
   });
 }
 
-function handleClickReceiveToken(token: TransformedToken) {
-  console.log("clicked receive token", token);
-  toast.add({
-    title: "Receiving tokens coming soon",
-    icon: "line-md:loading-twotone-loop",
-    color: "info",
-  });
+// Receiving needs nothing on chain: anyone can send to this account's address.
+async function handleClickReceiveToken(token: TransformedToken) {
+  try {
+    await navigator.clipboard.writeText(vaultAccount.value);
+    toast.add({
+      title: "Account address copied",
+      description: `Send ${token.symbol} to ${truncateMiddle(vaultAccount.value)} from any wallet. After pasting, check the whole address, not just its ends.`,
+      icon: "i-lucide-copy",
+      color: "success",
+    });
+  } catch {
+    toast.add({ title: "Couldn't copy the address", description: vaultAccount.value, color: "error" });
+  }
 }
 
 const UAvatar = resolveComponent("UAvatar");
@@ -117,7 +129,7 @@ const columns: TableColumn<TransformedToken>[] = [
               class: "underline decoration-dashed transition-colors underline-offset-3 hover:text-primary flex items-center gap-1"
             }, [
               truncateMiddle(row.original.mint),
-              h(UIcon, { name: "material-symbols:arrow-outward-rounded" })
+              h(UIcon, { name: "i-lucide-arrow-up-right" })
             ]),
           ])
         ])
@@ -142,7 +154,9 @@ const columns: TableColumn<TransformedToken>[] = [
       return h("div", {
         class: "flex flex-col gap-1"
       }, [
-        h("div", { class: "text-(--ui-text)" }, usdAmountFormatter.format(row.original.tokenValue)),
+        row.original.priced
+          ? h("div", { class: "text-(--ui-text)" }, usdAmountFormatter.format(row.original.tokenValue))
+          : h("div", { class: "text-(--ui-text-muted)", title: "No price available for this token" }, "—"),
       ]);
     }
   },
@@ -150,6 +164,7 @@ const columns: TableColumn<TransformedToken>[] = [
     accessorKey: "weight",
     header: "Weight",
     cell: ({ row }) => {
+      if (!weightsKnown.value) return h("div", { class: "text-sm text-(--ui-text-muted)" }, "—");
       return h("div", {
         class: "flex flex-col gap-1"
       }, [
@@ -171,14 +186,14 @@ const columns: TableColumn<TransformedToken>[] = [
       },
       [
         h(UButton, {
-          icon: "line-md:arrow-up",
+          icon: "i-lucide-arrow-up",
           ariaLabel: `Send ${row.getValue("symbol")}`,
           color: "neutral",
           variant: "subtle",
           onClick: () => handleClickSendToken(row.original)
         }),
         h(UButton, {
-          icon: "line-md:arrow-down",
+          icon: "i-lucide-arrow-down",
           ariaLabel: `Receive ${row.getValue("symbol")}`,
           color: "neutral",
           variant: "subtle",
@@ -198,22 +213,23 @@ const columns: TableColumn<TransformedToken>[] = [
           {{ currentVault?.name }}
         </h2>
 
-        <UTooltip text="Copy vault address to clipboard">
-          <UButtonGroup size="lg">
-            <UButton
-              color="neutral"
-              trailing-icon="solar:copy-linear"
-              variant="soft"
-              @click="() => copyToClipboard(vaultAccount)"
-            >
-              {{ truncateMiddle(vaultAccount) }}&nbsp;&nbsp;&nbsp;|
-            </UButton>
-          </UButtonGroup>
+        <UTooltip text="Copy the account address">
+          <UButton
+            color="neutral"
+            trailing-icon="i-lucide-copy"
+            variant="soft"
+            class="font-mono"
+            :aria-label="`Copy the account address ${vaultAccount}`"
+            @click="() => copyToClipboard(vaultAccount)"
+          >
+            {{ truncateMiddle(vaultAccount) }}
+          </UButton>
         </UTooltip>
 
         <UTooltip text="Refresh account balances">
           <UButton
             icon="i-lucide-refresh-cw"
+            aria-label="Refresh account balances"
             size="xs"
             color="neutral"
             variant="ghost"
@@ -225,10 +241,10 @@ const columns: TableColumn<TransformedToken>[] = [
     </div>
 
     <div v-if="pending" class="flex justify-center py-8">
-      <UIcon name="line-md:loading-twotone-loop" class="size-4" />
+      <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
     </div>
 
-    <div v-else-if="tokens.length === 0" class="text-center py-8 text-secondary-100">
+    <div v-else-if="tokens.length === 0" class="text-center py-8 text-muted">
       No vaults found for this multisig
     </div>
 

@@ -2,6 +2,7 @@
 import { useWallet } from "solana-wallets-vue";
 import WalletConnectButton from "~/components/WalletConnectButton.vue";
 import TokensTable from "~/components/multisig/TokensTable.vue";
+import { useAccountBalancesData } from "~/composables/queries/useVaultBalances";
 import type { IMultisig, IVault } from "~/types/squads";
 
 const wallet = useWallet();
@@ -26,7 +27,7 @@ const pending = ref(false);
 watchOnce(vaultBalances, async (balancesData) => {
   if (!balancesData) {
     pending.value = true;
-    await useAsyncData(keys.tokenBalances(vaultAccount.value, network.value), () => $fetch(`/api/balances/${vaultAccount.value}`));
+    await useAccountBalancesData(vaultAccount.value, network.value);
     pending.value = false;
   }
 }, {
@@ -35,8 +36,8 @@ watchOnce(vaultBalances, async (balancesData) => {
 
 const vaults = computed(() => (data.value || []).map(vault => ({
   name: vault.name,
-  address: vault.public_key,
-  vault_index: vault.vault_index,
+  address: vault.publicKey,
+  vault_index: vault.vaultIndex,
   balance: 0,
 })).sort((a, b) => a.vault_index - b.vault_index));
 
@@ -60,14 +61,14 @@ const currentVault = computed(() => vaults.value.find(v => v.address === vaultAc
 
       <template #body>
         <div v-if="pending" class="flex justify-center py-8">
-          <UIcon name="line-md:loading-twotone-loop" class="size-4" />
+          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
         </div>
         <TokensTable v-else-if="wallet?.connected.value" :multisig-address="multisigAddress" />
       </template>
     </UDashboardPanel>
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5">
-        <UIcon name="svg-spinners:bars-rotate-fade" class="size-5" />
+        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
         <div class="text-xs">
           Loading Treasury
         </div>

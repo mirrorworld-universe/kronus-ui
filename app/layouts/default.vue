@@ -8,7 +8,6 @@ import { useConnection } from "~/composables/useConnection";
 import { NETWORK_OPTIONS } from "~/utils/constants";
 
 const route = useRoute();
-const toast = useToast();
 const router = useRouter();
 
 const { walletAddress, connected } = useWalletConnection();
@@ -38,7 +37,7 @@ watch(() => MULTISIG_QUERY_KEY.value, async (newMultisigQueryKey, oldMultisigQue
   if (newMultisigQueryKey !== oldMultisigQueryKey) {
     console.debug("genesis vault changed. invalidating multisig query data...");
     await refreshMultisig(async () => {
-      await useAsyncData(newMultisigQueryKey, () => $fetch(`/api/multisigs/${genesisVault.value}?network=${network.value}`));
+      await useAsyncData(newMultisigQueryKey, () => fetchMultisigByVault(network.value, genesisVault.value));
     });
   }
 });
@@ -54,7 +53,6 @@ watch(network, (newNetwork) => {
   }
 });
 
-
 const multisigAddress = computed(() => multisig.value?.id || "");
 const _ = await useMultisig(multisigAddress);
 
@@ -66,6 +64,9 @@ const { TRANSACTIONS_PAGE_QUERY_KEY, transactions } = await useTransactions();
 
 const pendingTransactionsCount = computed(() => transactions.value.filter(tx => tx.proposal?.status.__kind === "Active").length);
 const isTreasuryActiveRoute = computed(() => route.path === `/squads/${genesisVault.value}/treasury?network=${network.value}`);
+
+const assistant = useAssistant();
+onMounted(() => assistant.load());
 
 const isTreasuryCollapsed = ref(true);
 const links = computed(() => [[{
@@ -110,29 +111,24 @@ const links = computed(() => [[{
   children: treasuryAccounts.value?.map(account => ({
     label: account.name.length > 20 ? `${account.name.slice(0, 20)}...` : account.name,
     to: `/squads/${genesisVault.value}/treasury/${account.publicKey}?network=${network.value}`,
-    icon: "line-md:security",
+    icon: "i-lucide-wallet",
     onSelect: () => {
       open.value = false;
     }
   })) || [],
 },
-
-], [
-/**
- * {
-  label: "Feedback",
-  icon: "i-lucide-message-circle",
-  to: "https://github.com/nuxt-ui-pro/dashboard",
-  target: "_blank"
-}, {
-  label: "Help & Support",
-  icon: "i-lucide-info",
-  to: "https://github.com/nuxt/ui-pro",
-  target: "_blank"
-}
- */
-
-]]);
+// Shown only when the API has the assistant set up.
+...(assistant.enabled.value
+  ? [{
+      label: "Ask the assistant",
+      icon: "i-lucide-sparkles",
+      onSelect: () => {
+        open.value = false;
+        assistant.ask();
+      }
+    }]
+  : []),
+], []]);
 
 const groups = computed(() => [{
   id: "links",
@@ -151,31 +147,8 @@ const groups = computed(() => [{
 
 const { refresh } = useRefresh(TRANSACTIONS_PAGE_QUERY_KEY);
 
-onMounted(async () => {
+onMounted(() => {
   emitter.on("transactions:refresh", refresh);
-
-  const cookie = useCookie("cookie-consent");
-  if (cookie.value === "accepted") {
-    return;
-  }
-
-  toast.add({
-    title: "We use first-party cookies to enhance your experience on our website.",
-    duration: 0,
-    close: false,
-    actions: [{
-      label: "Accept",
-      color: "neutral",
-      variant: "outline",
-      onClick: () => {
-        cookie.value = "accepted";
-      }
-    }, {
-      label: "Opt out",
-      color: "neutral",
-      variant: "ghost"
-    }]
-  });
 });
 </script>
 
@@ -196,7 +169,6 @@ onMounted(async () => {
           </template>
 
           <template #default="{ collapsed }">
-
             <UFormField label="Network" class="w-full mb-2">
               <USelect
                 v-model="network"
@@ -232,6 +204,7 @@ onMounted(async () => {
 
         <template v-if="multisigAddress">
           <MultisigSendTokensModal :multisig-address="multisigAddress" />
+          <AssistantPanel v-if="assistant.enabled.value" :multisig-address="multisigAddress" />
         </template>
       </template>
       <template v-else>
@@ -241,7 +214,7 @@ onMounted(async () => {
 
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5 w-full">
-        <UIcon name="svg-spinners:bars-rotate-fade" />
+        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
       </div>
     </template>
   </Suspense>

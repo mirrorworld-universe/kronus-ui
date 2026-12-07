@@ -1,7 +1,3 @@
-<script setup lang="ts">
-import WalletConnectButton from "~/components/WalletConnectButton.vue";
-</script>
-
 <template>
   <UContainer>
     <UCard variant="soft">
@@ -13,7 +9,7 @@ import WalletConnectButton from "~/components/WalletConnectButton.vue";
       <div class="text-center py-12">
         <div class="mx-auto max-w-md">
           <div class="flex justify-center mb-6">
-            <UIcon name="i-heroicons-exclamation-triangle" class="w-16 h-16 text-orange-500" />
+            <UIcon name="i-lucide-triangle-alert" class="w-16 h-16 text-orange-500" />
           </div>
           <h3 class="text-lg font-semibold text-gray-900 mb-2">
             Multisig Not Found
@@ -32,7 +28,7 @@ import WalletConnectButton from "~/components/WalletConnectButton.vue";
             <UButton
               to="/create"
               variant="outline"
-              color="gray"
+              color="neutral"
             >
               Create New Multisig
             </UButton>

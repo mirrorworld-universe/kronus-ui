@@ -4,7 +4,6 @@ import {
   PublicKey,
   LAMPORTS_PER_SOL,
 } from "@solana/web3.js";
-import fetch from "node-fetch";
 import {
   TOKEN_2022_PROGRAM_ID,
   // getMint,
@@ -89,6 +88,8 @@ export interface TokenBalance {
 
 export interface TokenBalanceWithPrice extends TokenBalance {
   tokenPrice: number;
+  /** False when the price service gave no price for this mint (or was down): the value is unknown, not 0. */
+  priced: boolean;
 }
 export interface FormattedTokenBalanceWithPrice extends TokenBalanceWithPrice {
   tokenValue: number;
@@ -171,14 +172,19 @@ function decodeMetadata(buffer: Buffer): TokenMetadata {
 }
 
 export type TokenPrices = Record<string, string>;
-export async function getTokenPrices(mints: string[]) {
-  const response = await $fetch<{
-    data: TokenPrices;
-    id: string;
-    success?: boolean;
-  }>(`https://api.sega.so/api/mint/price?mints=${mints.join(",")}`);
-
-  return response.data;
+/** Prices are a nice-to-have: when the price service is down, balances still load (price 0). */
+export async function getTokenPrices(mints: string[]): Promise<TokenPrices> {
+  try {
+    const response = await $fetch<{
+      data: TokenPrices;
+      id: string;
+      success?: boolean;
+    }>(`https://api.sega.so/api/mint/price?mints=${mints.join(",")}`, { timeout: 8_000 });
+    return response.data ?? {};
+  } catch (error) {
+    console.warn("Token prices unavailable", error);
+    return {};
+  }
 }
 
 // Function to fetch on-chain metadata for a token mint
@@ -398,12 +404,17 @@ export async function getTokenBalances(address: string): Promise<TokenBalanceWit
   const allTokenMints = allTokens.map(token => token.mint);
   const allTokenMintPrices = await getTokenPrices(allTokenMints);
 
-  const allTokensWithPrices = allTokens.map(token => ({
-    ...token,
-    tokenPrice: parseFloat(allTokenMintPrices[token.mint] || "0")
-  }));
+  const allTokensWithPrices = allTokens.map((token) => {
+    const price = parseFloat(allTokenMintPrices[token.mint] ?? "");
+    return { ...token, tokenPrice: Number.isFinite(price) ? price : 0, priced: Number.isFinite(price) };
+  });
 
   return allTokensWithPrices;
+}
+
+/** Balances of one account, read from the RPC of the network the user selected. */
+export async function loadTokenBalances(address: string): Promise<FormattedTokenBalanceWithPrice[]> {
+  return formatBalances(await getTokenBalances(address));
 }
 
 // Format balances for display
@@ -419,6 +430,39 @@ export function formatBalances(balances: TokenBalanceWithPrice[]): FormattedToke
     uiAmount: token.uiAmount,
     tokenProgram: token.tokenProgram,
     tokenPrice: token.tokenPrice,
+    priced: token.priced,
     tokenValue: Number(token.tokenPrice * token.uiAmount)
   }));
+}
+
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+const solAmountFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+
+/**
+ * A short label for what some balances are worth. Prices come from an outside service that can be
+ * down (api.sega.so stopped resolving in December 2026). A token without a price is worth an
+ * unknown amount, not $0, so it is named instead of being counted as zero.
+ * - `usd`: the value of the priced tokens, or null when none has a price.
+ * - `complete`: every token held has a price, so `usd` is the whole value.
+ * - `label`: one line for tables; `headline` and `detail` split it for larger tiles.
+ */
+export function describeValue(tokens: FormattedTokenBalanceWithPrice[]): {
+  usd: number | null; complete: boolean; label: string; headline: string; detail: string | null;
+} {
+  const held = tokens.filter(t => t.uiAmount > 0);
+  const priced = held.filter(t => t.priced);
+  const unpriced = new Set(held.filter(t => !t.priced).map(t => t.mint)).size;
+  const usd = priced.reduce((sum, t) => sum + t.tokenValue, 0);
+  const count = (n: number, what = "token") => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const result = (usd: number | null, complete: boolean, headline: string, detail: string | null) =>
+    ({ usd, complete, headline, detail, label: detail ? `${headline} ${detail}` : headline });
+
+  if (held.length === 0) return result(0, true, "Empty", null);
+  if (unpriced === 0) return result(usd, true, usdAmountFormatter.format(usd), null);
+  if (priced.length > 0) return result(usd, false, usdAmountFormatter.format(usd), `+ ${count(unpriced, "unpriced token")}`);
+
+  const sol = held.filter(t => t.mint === SOL_MINT).reduce((sum, t) => sum + t.uiAmount, 0);
+  const others = new Set(held.filter(t => t.mint !== SOL_MINT).map(t => t.mint)).size;
+  if (sol <= 0) return result(null, false, count(others), null);
+  return result(null, false, `${solAmountFormatter.format(sol)} SOL`, others > 0 ? `+ ${count(others)}` : null);
 }

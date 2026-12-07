@@ -1,7 +1,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import { Keypair, Transaction } from "@solana/web3.js";
 import * as multisig from "@sqds/multisig";
-import { $fetch } from "ofetch";
+import { apiErrorMessage, kronusApi, kronusLabels } from "~/utils/backend";
 
 export async function createMultisig(
   wallet: WalletStore,
@@ -29,6 +29,9 @@ export async function createMultisig(
     createKey: createKey,
     programId: SQUADS_V4_PROGRAM_ID,
   });
+  // Rent from closed transaction and proposal accounts goes back to the multisig's main account
+  // unless the caller names another collector.
+  const [firstVault] = multisig.getVaultPda({ index: 0, multisigPda, programId: SQUADS_V4_PROGRAM_ID });
 
   const multisigCreateV2Ix = multisig.instructions.multisigCreateV2({
     createKey: createKey,
@@ -39,7 +42,7 @@ export async function createMultisig(
     members: members,
     threshold: threshold,
     treasury: PROGRAM_TREASURY_ACCOUNT,
-    rentCollector: rentCollector,
+    rentCollector: rentCollector ?? firstVault,
     memo: memo,
     programId: SQUADS_V4_PROGRAM_ID,
   });
@@ -60,59 +63,34 @@ export async function createMultisig(
     wallet,
     signers,
     tx,
-    async ({ status }) => {
+    ({ status }) => {
       if (status === "confirmed") {
-        console.log(
-          "Successfully Created Squad Multisig: ",
-          multisigPda.toBase58()
-        );
-        console.info("Write this address down, you will need it later.");
-
-        // Derive frist vault multisig address
-        const [firstVaultPublicKey] = multisig.getVaultPda({
-          index: 0,
-          multisigPda,
-          programId: SQUADS_V4_PROGRAM_ID,
-        });
-
-        // Store multisig data in D1
-        try {
-          const firstMultisig = await $fetch(
-            `/api/multisigs?network=${network.value}`,
-            {
-              method: "POST",
-              body: {
-                address: multisigPda.toBase58(),
-                creator_address: creator.toBase58(),
-                create_key: createKey.toBase58(),
-                first_vault: firstVaultPublicKey.toBase58(),
-                name,
-                description,
-                created_at: Math.floor(Date.now() / 1000),
-                members: members.map((m) => ({
-                  address: m.key.toBase58(),
-                  permissions: m.permissions,
-                })),
-                threshold,
-                vault_index: 0,
-              },
-            }
-          );
-
-          return {
-            signature,
-            firstMultisig,
-            multisigAddress: multisigPda.toBase58(),
-          };
-        } catch (error) {
-          console.error("Failed to store multisig data:", error);
-        }
+        console.log("Successfully Created Squad Multisig: ", multisigPda.toBase58());
       }
     }
   );
+
+  const multisigAddress = multisigPda.toBase58();
+  // Have the backend read the new multisig now rather than on its next pass.
+  await kronusApi.refresh(network.value, multisigAddress);
+
+  // The name and description are an off-chain label. The wallet signs a plain message (not a
+  // transaction); the backend accepts it from members only.
+  let labelError: string | null = null;
+  if (name.trim()) {
+    try {
+      await kronusLabels.setProfile(network.value, multisigAddress, name.trim(), description);
+    } catch (error) {
+      labelError = apiErrorMessage(error);
+      console.warn("Multisig created, but its name wasn't saved:", error);
+    }
+  }
+
   return {
     signature,
-    multisigAddress: multisigPda.toBase58(),
+    multisigAddress,
+    firstVault: firstVault.toBase58(),
+    labelError,
   };
 }
 

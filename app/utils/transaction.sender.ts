@@ -44,8 +44,8 @@ export async function getComputeUnitsEstimate(
     = transaction instanceof VersionedTransaction
       ? transaction
       : new VersionedTransaction(
-        VersionedMessage.deserialize(transaction.serializeMessage())
-      );
+          VersionedMessage.deserialize(transaction.serializeMessage())
+        );
 
   const result = await connection.simulateTransaction(versionedTransaction, {
     commitment: "confirmed"
@@ -123,7 +123,7 @@ export async function signAndSendTransaction(
       async () => (await connection.getLatestBlockhash("confirmed")).blockhash
     );
   } catch (e: any) {
-    throw new Error("Unable to get latest blockhash: " + e.message);
+    throw new Error("Unable to get latest blockhash: " + e.message, { cause: e });
   }
 
   // Estimate compute units
@@ -167,7 +167,7 @@ export async function signAndSendTransaction(
 
   let retries = 0;
   let signature: string | null = null;
-  let status: SignatureStatus | null = null;
+  let status: SignatureStatus | null;
 
   while (retries < MAX_RETRIES) {
     try {

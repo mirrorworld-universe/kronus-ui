@@ -20,7 +20,7 @@ emitter.on("connect-wallet:open", openModal);
           <UButton
             color="primary"
             variant="ghost"
-            icon="i-heroicons-x-mark"
+            icon="i-lucide-x"
             @click="closeModal"
           />
         </div>

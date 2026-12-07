@@ -5,19 +5,24 @@ import * as multisig from "@sqds/multisig";
 import { useWallet } from "solana-wallets-vue";
 import { useRefresh } from "~/composables/queries/useRefresh";
 import { useAuthorize } from "~/composables/useWalletConnection";
+import type { ApiTransaction } from "~/utils/backend";
+import { kronusApi, verifyOnChain } from "~/utils/backend";
 
 type ApproveButtonProps = {
   multisigPda: string;
   transactionIndex: number;
-  proposal: multisig.generated.Proposal;
+  proposal: multisig.generated.Proposal | null;
   proposalStatus: string;
   transactionsPageQuery: string;
+  /** The backend's copy of this transaction; checked against chain before signing. */
+  backend: ApiTransaction;
 };
 const props = defineProps<ApproveButtonProps>();
 
 const wallet = useWallet();
 const { walletAddress, connected, openModal, publicKey } = useWalletConnection();
 const connection = connectionManager.getCurrentConnection();
+const { network } = useConnection();
 
 const { isMultisigMember, userCanExecute } = await useAuthorize();
 
@@ -41,6 +46,12 @@ const executeTrasnsaction = async () => {
       throw "Wallet not connected";
     }
 
+    // Re-read from chain: what the member reviewed must be what they sign for.
+    const live = await verifyOnChain(connection, props.multisigPda, props.transactionIndex, props.backend);
+    if (live.status !== props.proposalStatus) {
+      throw new Error(`On chain this proposal is now ${live.status}, not ${props.proposalStatus}. Refresh and review it again.`);
+    }
+
     const bigIntTransactionIndex = BigInt(props.transactionIndex);
     const transaction = new Transaction();
 
@@ -52,8 +63,9 @@ const executeTrasnsaction = async () => {
 
     let txData: multisig.generated.Batch;
     let txType: "config" | "vault" | "batch";
+    let vaultTransaction: multisig.accounts.VaultTransaction | undefined;
     try {
-      await multisig.accounts.VaultTransaction.fromAccountAddress(
+      vaultTransaction = await multisig.accounts.VaultTransaction.fromAccountAddress(
         connection,
         transactionPda
       );
@@ -84,6 +96,9 @@ const executeTrasnsaction = async () => {
     const priorityFee = await getTransactionPriorityFeeEstimate(connection);
 
     if (txType == "vault") {
+      // Wallets the message lists as signers besides the vault must sign this too (see utils/signers).
+      const blocker = vaultTransaction ? executeBlocker(extraSignersOnChain(vaultTransaction, props.multisigPda), member.toBase58()) : null;
+      if (blocker) throw new Error(blocker);
       const resp = await multisig.instructions.vaultTransactionExecute({
         multisigPda: new PublicKey(props.multisigPda),
         connection,
@@ -243,9 +258,11 @@ const executeTrasnsaction = async () => {
       console.log("successfully approved", signature);
     }
 
+    await kronusApi.refresh(network.value, props.multisigPda, [props.transactionIndex]);
     await refresh();
   } catch (error: any) {
     console.error(error);
+    if (error instanceof Error) toast.add({ title: "Execution failed", description: error.message, color: "error" });
   } finally {
     pending.value = false;
   }
