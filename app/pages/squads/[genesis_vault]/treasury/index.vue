@@ -36,7 +36,9 @@ const multisigAddress = computed(() => multisig.value!.id);
     </template>
 
     <template #body>
-      <VaultsTable v-if="wallet?.connected.value" :multisig-address="multisigAddress" />
+      <div class="mx-auto w-full max-w-6xl">
+        <VaultsTable v-if="wallet?.connected.value" :multisig-address="multisigAddress" />
+      </div>
     </template>
   </UDashboardPanel>
 </template>

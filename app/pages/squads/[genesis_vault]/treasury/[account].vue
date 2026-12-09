@@ -48,7 +48,7 @@ const currentVault = computed(() => vaults.value.find(v => v.address === vaultAc
   <Suspense>
     <UDashboardPanel :id="`treasury-${currentVault?.address}`">
       <template #header>
-        <UDashboardNavbar :title="`Treasury – ${currentVault?.name}`" :ui="{ right: 'gap-3' }">
+        <UDashboardNavbar title="Treasury" :ui="{ right: 'gap-3' }">
           <template #leading>
             <UDashboardSidebarCollapse />
           </template>
@@ -60,17 +60,19 @@ const currentVault = computed(() => vaults.value.find(v => v.address === vaultAc
       </template>
 
       <template #body>
-        <div v-if="pending" class="flex justify-center py-8">
-          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        <div class="mx-auto w-full max-w-6xl">
+          <div v-if="pending" class="flex justify-center py-8">
+            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin text-muted" />
+          </div>
+          <TokensTable v-else-if="wallet?.connected.value" :multisig-address="multisigAddress" />
         </div>
-        <TokensTable v-else-if="wallet?.connected.value" :multisig-address="multisigAddress" />
       </template>
     </UDashboardPanel>
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5">
         <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
-        <div class="text-xs">
-          Loading Treasury
+        <div class="text-xs text-muted">
+          Loading the account…
         </div>
       </div>
     </template>

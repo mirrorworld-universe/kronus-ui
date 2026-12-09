@@ -28,7 +28,6 @@ export default defineNuxtConfig({
     "@nuxt/eslint",
     "@nuxt/ui",
     "@vueuse/nuxt",
-    "@nuxt/fonts",
     "@nuxt/icon",
   ],
   ssr: false,
@@ -37,7 +36,18 @@ export default defineNuxtConfig({
     enabled: true,
   },
 
-  css: ["~/assets/css/main.css"],
+  // Archivo (interface, with its width axis) and Atkinson Hyperlegible Mono (addresses), bundled
+  // from npm: the web server's CSP allows no font CDN.
+  css: [
+    "@fontsource-variable/archivo/wdth.css",
+    "@fontsource-variable/atkinson-hyperlegible-mono/wght.css",
+    "~/assets/css/main.css",
+  ],
+
+  ui: {
+    // The typefaces ship with the app (see css below), so @nuxt/fonts has nothing to fetch.
+    fonts: false,
+  },
 
   alias: {
     // @solana/web3.js imports this folder (jayson has no package exports). An absolute path keeps

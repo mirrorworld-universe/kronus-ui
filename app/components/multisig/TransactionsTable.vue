@@ -5,11 +5,12 @@ import ApproveButton from "./actions/ApproveButton.vue";
 import RejectButton from "./actions/RejectButton.vue";
 import ExecuteButton from "./actions/ExecuteButton.vue";
 import TransactionDetails from "./TransactionDetails.vue";
-import { NuxtLink } from "#components";
 import { useRefresh } from "~/composables/queries/useRefresh";
 import type { useTransactions } from "~/composables/queries/useTransactions";
+import { useVaultBalances } from "~/composables/queries/useVaultBalances";
+import type { IMultisig } from "~/types/squads";
 import { kronusApi } from "~/utils/backend";
-import { TransactionType, TransferAssetType } from "~/utils/schemas";
+import { summarizeTransaction } from "~/utils/transaction-summary";
 
 /** One of useTransactions' parsedTransactions: the chain accounts plus the backend's decoded view. */
 type TransformedTransaction = UnwrapRef<Awaited<ReturnType<typeof useTransactions>>["parsedTransactions"]>[number];
@@ -65,143 +66,79 @@ watch(page, (newVal, oldVal) => {
 
 const assistant = useAssistant();
 const UBadge = resolveComponent("UBadge");
-const UAvatar = resolveComponent("UAvatar");
-// 'Rejected', 'Approved', 'Executing', 'Executed', 'Cancelled'
-const statusToColor = (status: string) => {
-  switch (status) {
-    case "Active":
-      return "info";
-    case "Stale":
-      return "neutral";
-    case "Approved":
-      return "warning";
-    case "Executed":
-      return "success";
-    case "Rejected":
-      return "error";
-    default:
-      return "neutral";
-  }
-};
+const QuorumMeter = resolveComponent("QuorumMeter");
+const ProposalStatus = resolveComponent("ProposalStatus");
+const AddressLabel = resolveComponent("AddressLabel");
+const UIcon = resolveComponent("UIcon");
 
-function getVaultTransactionToken(transaction: TransformedTransaction, assetTransferType: TransferAssetType) {
-  const isSOL = assetTransferType === TransferAssetType.SOL;
+// The quorum every row's votes are counted against.
+const { data: multisigData } = useNuxtData<IMultisig>(keys.multisig(route.params.genesis_vault as string, network.value));
+const threshold = computed(() => multisigData.value?.threshold ?? 0);
+const voters = computed(() => multisigData.value?.voterCount ?? 0);
 
-  const vaultAccount = transaction.__backend.transaction?.vaultAddress;
-  if (!vaultAccount) return undefined;
-
-  const { data: vaultBalanceQuery } = useNuxtData<FormattedTokenBalanceWithPrice[]>(keys.tokenBalances(vaultAccount, network.value));
-  if (vaultBalanceQuery.value) {
-    return isSOL ? vaultBalanceQuery.value.find(token => token.symbol === "SOL") : vaultBalanceQuery.value.find(token => token.mint === transaction.__metadata.tokenMint);
-  }
-}
-
-/**
- * Amount of a send. A plain token `transfer` carries no mint or decimals, so for those the source
- * token account is matched against the vault's balances (read from the RPC, not the backend).
- */
-function sendAmount(transaction: TransformedTransaction): { amount?: number; fromNote: boolean } {
-  const m = transaction.__metadata;
-  if (m.assetType !== TransferAssetType.SPL || (m.amount !== undefined && !m.fromNote) || !m.raw || !m.from) {
-    return { amount: m.amount, fromNote: !!m.fromNote };
-  }
-  const vault = transaction.__backend.transaction?.vaultAddress;
-  const balances = vault ? useNuxtData<FormattedTokenBalanceWithPrice[]>(keys.tokenBalances(vault, network.value)).data.value : null;
-  const token = balances?.find(b => b.address === m.from);
-  if (token) return { amount: Number(m.raw) / 10 ** token.decimals, fromNote: false };
-  return { amount: m.amount, fromNote: m.amount !== undefined };
-}
+// The vaults' balances name the token of a plain SPL transfer, which carries no mint or decimals.
+const vaultAddresses = computed(() => [...new Set(props.transactions.map(t => t.__backend.transaction?.vaultAddress).filter((v): v is string => !!v))]);
+const { balances, loading: balancesLoading } = useVaultBalances(vaultAddresses);
+const vaultTokens = computed(() => Object.values(balances.value).flatMap(b => b.tokens));
 
 const columns: TableColumn<TransactionRow>[] = [
   {
-    accessorKey: "transaction",
-    header: undefined,
-    cell: ({ row }) => String(row.original.index)
+    id: "index",
+    header: "No.",
+    meta: { class: { th: "w-16" } },
+    cell: ({ row }) => h("span", { class: "figures text-muted" }, `#${String(row.original.index)}`),
   },
   {
-    accessorKey: "metadata",
-    header: undefined,
+    id: "what",
+    header: "What",
+    meta: { class: { td: "whitespace-normal" } },
     cell: ({ row }) => {
-      const type = row.original.__metadata.type;
-      const isSendTransaction = type === TransactionType.Send;
-      const isSettings = type === TransactionType.Settings;
-      return h("div", {
-        class: "flex justify-start items-center gap-4"
-      }, [
-        h(UButton, {
-          icon: isSendTransaction ? "i-lucide-arrow-up-right" : isSettings ? "i-lucide-settings" : "i-lucide-code",
-          variant: "soft",
-          size: "sm",
-          color: isSendTransaction ? "success" : isSettings ? "warning" : "neutral",
-        }),
-        h("span", {
-
-        }, row.original.__metadata.type)
+      const summary = summarizeTransaction(row.original.__metadata, vaultTokens.value, { loading: balancesLoading.value });
+      const memo = row.original.__metadata.description;
+      return h("div", { class: "min-w-56 max-w-md space-y-1" }, [
+        h("p", { class: "flex items-center gap-2 font-medium text-highlighted" }, [
+          h(UIcon, { name: summary.icon, class: "size-4 shrink-0 text-toned" }),
+          h("span", {}, [
+            summary.action,
+            summary.amount ? h("span", { class: "figures ms-[0.3em]" }, summary.amount) : null,
+            summary.unit ? ` ${summary.unit}` : null,
+            summary.caveat ? h("span", { class: "font-normal text-muted" }, ` (${summary.caveat})`) : null,
+          ]),
+          summary.fromNote
+            ? h(UBadge, { label: "amount from note", color: "neutral", variant: "outline", size: "sm", title: "From the proposer's note, not read from chain" })
+            : null,
+        ]),
+        summary.to
+          ? h("p", { class: "flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted" }, [
+              h("span", { class: "whitespace-nowrap" }, `to${summary.toTokenAccount ? " token account" : ""}`),
+              h(AddressLabel, { address: summary.to, seal: 16 }),
+            ])
+          : null,
+        memo ? h("p", { class: "truncate text-xs text-muted", title: memo }, `“${memo}”`) : null,
       ]);
     }
   },
   {
-    accessorKey: "transactionPda",
-    header: "Detail",
+    id: "votes",
+    header: "Votes",
     cell: ({ row }) => {
-      const isSendTransaction = row.original.__metadata.type === TransactionType.Send;
-      const isSOL = row.original.__metadata.assetType === TransferAssetType.SOL;
-
-      return h("div", {
-        class: "flex justify-start items-center gap-2"
-      }, isSendTransaction
-        ? [
-            h(UAvatar, {
-              src: isSOL ? "/sol.png" : getVaultTransactionToken(row.original, row.original.__metadata.assetType!)?.metadata?.image,
-              variant: "soft",
-              size: "xs",
-              color: isSendTransaction ? "success" : "neutral",
-            }),
-            // Read from the transaction's message; "(note)" marks a value taken from the proposer's note.
-            (amount => h("span", {
-              title: amount.fromNote
-                ? "From the proposer's note, not read from chain"
-                : amount.amount === undefined ? "Plain token transfer: amount unknown until the vault's balances load" : undefined
-            }, [
-              amount.amount === undefined ? "?" : tokenAmountFormatter.format(amount.amount),
-              amount.fromNote ? " (note)" : ""
-            ]))(sendAmount(row.original))
-          ]
-        : []);
+      const parsed = row.original.__parsed;
+      if (!threshold.value || (!row.original.proposal && !row.original.__backend.proposal)) return h("span", { class: "text-dimmed" }, "—");
+      return h(QuorumMeter, { approved: parsed.approvals, rejected: parsed.rejections, threshold: threshold.value, voters: voters.value });
     }
   },
-  {
-    accessorKey: "proposalPda",
-    header: "Proposal",
-    cell: ({ row }) => {
-      return h(NuxtLink, {
-        to: createSolanaExplorerUrl(row.getValue("proposalPda")),
-        target: "_blank",
-        class: "flex justify-start items-center gap-2 underline decoration-dotted transition-colors underline-offset-3 hover:text-primary",
-      }, () => [
-        h("pre", truncateMiddle(row.getValue("proposalPda")))
-      ]);
-    }
-  },
-
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => h(UBadge, {
-      class: "rounded-full",
-      variant: "subtle",
-      color: statusToColor(row.getValue("status"))
-    }, () => row.getValue("status") === "Approved" ? "Ready" : row.getValue("status"))
+    cell: ({ row }) => h(ProposalStatus, { status: row.original.status })
   },
   {
-    accessorKey: "actions",
-    header: "Actions",
+    id: "actions",
+    header: () => h("span", { class: "sr-only" }, "Actions"),
     cell: ({ row }) => {
       const proposalStatus = row.original.proposal?.status.__kind ?? row.original.__status;
       // Closed accounts (and final statuses we only know from history) can't be acted on.
-      if (!row.original.proposal && proposalStatus !== "None") {
-        return h("span", { class: "text-xs text-(--ui-text-muted)" }, "—");
-      }
+      if (row.original.stale || (!row.original.proposal && proposalStatus !== "None")) return null;
       const common = {
         proposal: row.original.proposal,
         multisigPda: props.multisigPda,
@@ -209,44 +146,48 @@ const columns: TableColumn<TransactionRow>[] = [
         proposalStatus,
         backend: row.original.__backend,
         transactionsPageQuery: props.transactionsQueryKey,
-        class: "cursor-pointer"
+        size: "sm",
       };
-      return h("div", {
-        class: "flex justify-start items-center gap-3",
-      },
-      [
-        h(ApproveButton, { color: "neutral", variant: "solid", ...common }),
-        h(RejectButton, { color: "neutral", variant: "soft", ...common }),
-        h(ExecuteButton, { color: proposalStatus === "Approved" ? "success" : "neutral", variant: "ghost", ...common }),
-      ]);
+      if (proposalStatus === "Approved" || proposalStatus === "Executing") {
+        return h("div", { class: "flex justify-end" }, [h(ExecuteButton, { color: "primary", variant: "solid", ...common })]);
+      }
+      if (["None", "Draft", "Active"].includes(proposalStatus)) {
+        return h("div", { class: "flex justify-end gap-2" }, [
+          h(RejectButton, { color: "neutral", variant: "outline", ...common }),
+          h(ApproveButton, { color: "primary", variant: "solid", ...common }),
+        ]);
+      }
+      return null;
     }
   },
   {
     id: "expand",
+    meta: { class: { th: "w-20" } },
     cell: ({ row }) =>
       h("div", { class: "flex items-center justify-end gap-1" }, [
         // Opens the read-only assistant with a question about this transaction.
         assistant.enabled.value && h(UButton, {
           "color": "neutral",
           "variant": "ghost",
+          "size": "sm",
           "icon": "i-lucide-sparkles",
           "square": true,
           "aria-label": `Explain transaction #${String(row.original.index)}`,
           "title": "Explain with the assistant",
-          "class": "cursor-pointer",
           "onClick": () => assistant.ask(`Explain transaction #${String(row.original.index)}: what it does, who has voted, and anything I should check before voting.`)
         }),
         h(UButton, {
           "color": "neutral",
           "variant": "ghost",
+          "size": "sm",
           "icon": "i-lucide-chevron-down",
           "square": true,
-          "aria-label": "Expand",
-          "class": "cursor-pointer",
+          "aria-label": row.getIsExpanded() ? "Hide details" : "Show details",
+          "aria-expanded": row.getIsExpanded(),
           "ui": {
             leadingIcon: [
-              "transition-transform",
-              row.getIsExpanded() ? "duration-200 rotate-180" : ""
+              "transition-transform duration-200",
+              row.getIsExpanded() ? "rotate-180" : ""
             ]
           },
           "onClick": () => row.toggleExpanded()
@@ -258,42 +199,36 @@ const columns: TableColumn<TransactionRow>[] = [
 
 <template>
   <div class="space-y-4">
-    <div class="flex justify-between items-center">
-      <div class="flex justify-start items-center gap-3">
-        <h2 class="text-xl font-semibold">
-          Transactions
-        </h2>
-
-        <UButton
-          icon="i-lucide-refresh-cw"
-          aria-label="Refresh from chain"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          :loading="pending"
-          @click="refreshFromChain"
-        />
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-muted">
+        Newest first. Votes and status as last read from chain.
+      </p>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        label="Re-read from chain"
+        size="sm"
+        color="neutral"
+        variant="outline"
+        :loading="pending"
+        @click="refreshFromChain"
+      />
     </div>
 
-    <!-- <div v-if="pending" class="flex justify-center py-8">
-      <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
-    </div> -->
-
-    <div v-if="data.length === 0" class="text-center py-8 text-muted">
-      No transactions found for this multisig
+    <div v-if="data.length === 0" class="rounded-lg bg-default px-4 py-10 text-center text-sm text-muted ring ring-default">
+      No transactions yet. Proposals made with this multisig show up here.
     </div>
 
     <UTable
       v-else
       :data="data"
-      class="flex-1"
       :columns="columns"
+      class="rounded-lg bg-default ring ring-default"
+      :ui="{ tr: 'data-[expanded=true]:bg-elevated/40' }"
     >
       <template #expanded="{ row }">
-        <UCard variant="soft">
+        <div class="px-1 py-2">
           <TransactionDetails :backend="row.original.__backend" :multisig-address="multisigPda" />
-        </UCard>
+        </div>
       </template>
     </UTable>
   </div>

@@ -11,17 +11,10 @@ const {
   copyAddress
 } = useWalletConnection();
 
-const truncatedAddress = computed(() => {
-  if (!walletAddress.value) return "";
-  return `${walletAddress.value.slice(0, 4)}...${walletAddress.value.slice(
-    -4
-  )}`;
-});
-
 const dropdownItems = [[
   {
     label: "Copy address",
-    icon: "i-lucide-clipboard",
+    icon: "i-lucide-copy",
     onSelect: copyAddress
   },
   {
@@ -41,22 +34,24 @@ const dropdownItems = [[
   <div>
     <UButton
       v-if="!connected"
-      color="primary"
+      icon="i-lucide-wallet"
+      label="Connect wallet"
       @click="openModal"
-    >
-      <UIcon
-        name="i-lucide-wallet"
-        class="mr-2"
-      />
-      Connect Wallet
-    </UButton>
+    />
 
     <UDropdownMenu
       v-else
       :items="dropdownItems"
+      :content="{ align: 'end' }"
     >
-      <UButton icon="i-lucide-wallet" color="primary" variant="outline">
-        {{ truncatedAddress }}
+      <UButton
+        color="neutral"
+        variant="outline"
+        class="gap-2 ps-1.5"
+        :aria-label="`Connected wallet ${walletAddress}`"
+      >
+        <AddressLabel v-if="walletAddress" :address="walletAddress" :seal="22" />
+        <UIcon name="i-lucide-chevron-down" class="size-4 text-dimmed" />
       </UButton>
     </UDropdownMenu>
 

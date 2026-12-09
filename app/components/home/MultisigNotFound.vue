@@ -1,43 +1,22 @@
 <template>
-  <UContainer>
-    <UCard variant="soft">
-      <template #header>
-        <h3 class="text-2xl font-semibold">
-          Multisig Not Found
-        </h3>
-      </template>
-      <div class="text-center py-12">
-        <div class="mx-auto max-w-md">
-          <div class="flex justify-center mb-6">
-            <UIcon name="i-lucide-triangle-alert" class="w-16 h-16 text-orange-500" />
-          </div>
-          <h3 class="text-lg font-semibold text-gray-900 mb-2">
-            Multisig Not Found
-          </h3>
-          <p class="text-gray-600 mb-6">
-            The multisig you're looking for could not be found. It may have been deleted or you may not have the correct permissions to view it.
-          </p>
-          <div class="flex flex-col sm:flex-row gap-3 justify-center">
-            <UButton
-              to="/"
-              variant="solid"
-              color="primary"
-            >
-              Go to Home
-            </UButton>
-            <UButton
-              to="/create"
-              variant="outline"
-              color="neutral"
-            >
-              Create New Multisig
-            </UButton>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <div class="h-4" />
-      </template>
-    </UCard>
-  </UContainer>
+  <div class="mx-auto flex max-w-md flex-col items-center gap-6 py-16 text-center">
+    <UIcon name="i-lucide-search-x" class="size-10 text-dimmed" />
+    <div class="space-y-2">
+      <h2 class="text-2xl font-semibold text-highlighted [font-stretch:112.5%]">
+        Multisig not found
+      </h2>
+      <p class="text-balance text-muted">
+        Check the address and the network. Only multisigs your connected wallet is a member of show up here.
+      </p>
+    </div>
+    <div class="flex flex-col gap-2 sm:flex-row">
+      <UButton to="/" label="Back to my multisigs" />
+      <UButton
+        to="/create"
+        label="Create a multisig"
+        color="neutral"
+        variant="outline"
+      />
+    </div>
+  </div>
 </template>

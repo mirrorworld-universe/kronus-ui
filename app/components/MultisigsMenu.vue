@@ -39,18 +39,16 @@ watch(() => MULTISIG_QUERY_KEY.value, async (newMultisigQueryKey, oldMultisigQue
   flush: "pre"
 });
 
-const CREATE_NEW_MULTISIG_ITEM = reactive({
+const CREATE_NEW_MULTISIG_ITEM = {
   icon: "i-lucide-circle-plus",
-  label: "Create squad",
-  name: "Create squad",
+  label: "Create a multisig",
   to: "/create",
-});
-const IMPORT_MULTISIG_ITEM = reactive({
+};
+const IMPORT_MULTISIG_ITEM = {
   icon: "i-lucide-download",
-  label: "Import multisig",
-  name: "Import multisig",
+  label: "Import a multisig",
   to: "/import",
-});
+};
 
 const multisigsList = computed(() => (multisigs.value || []));
 const selectedMultisig = computed(() => currentMultisig.value);
@@ -58,65 +56,90 @@ const selectedMultisig = computed(() => currentMultisig.value);
 const items = computed(() => {
   return [multisigsList.value.map(multisig => ({
     label: multisig.name,
+    slot: "multisig" as const,
+    multisig,
     async onSelect() {
       await router.push(`/squads/${multisig.firstVault}/home?network=${network.value}`);
     }
   })), [CREATE_NEW_MULTISIG_ITEM, IMPORT_MULTISIG_ITEM]];
 });
+
+const quorum = (m: IMultisig | null | undefined) => (m ? `${m.threshold} of ${m.voterCount || m.memberCount}` : "");
 </script>
 
 <template>
   <div class="w-full">
-    <template v-if="!multisigsList.length">
+    <div v-if="!multisigsList.length" class="flex flex-col gap-1.5">
       <UButton
-        v-bind="{
-          ...CREATE_NEW_MULTISIG_ITEM
-        }"
+        v-bind="CREATE_NEW_MULTISIG_ITEM"
         color="neutral"
         variant="outline"
         block
         :square="collapsed"
-        class="data-[state=open]:bg-(--ui-bg-elevated) justify-start px-3"
-        :class="[!collapsed && 'py-2']"
-      >
-        Create Squad
-      </UButton>
+        :label="collapsed ? undefined : CREATE_NEW_MULTISIG_ITEM.label"
+        class="justify-start"
+      />
       <UButton
-        v-bind="{
-          ...IMPORT_MULTISIG_ITEM
-        }"
-        color="neutral"
-        variant="outline"
-        block
-        :square="collapsed"
-        class="data-[state=open]:bg-(--ui-bg-elevated) justify-start px-3"
-        :class="[!collapsed && 'py-2']"
-      >
-        Import Squad
-      </UButton>
-    </template>
-    <UDropdownMenu
-      v-else
-      :items="items"
-      :content="{ align: 'center', collisionPadding: 12 }"
-      :ui="{ content: collapsed ? 'w-40' : 'w-(--reka-dropdown-menu-trigger-width)' }"
-    >
-      <UButton
-        v-bind="{
-          ...selectedMultisig,
-          label: collapsed ? undefined : selectedMultisig?.name,
-          trailingIcon: collapsed ? undefined : 'i-lucide-chevrons-up-down'
-        }"
+        v-bind="IMPORT_MULTISIG_ITEM"
         color="neutral"
         variant="ghost"
         block
         :square="collapsed"
-        class="data-[state=open]:bg-(--ui-bg-elevated)"
-        :class="[!collapsed && 'py-2']"
-        :ui="{
-          trailingIcon: 'text-(--ui-text-dimmed)'
-        }"
+        :label="collapsed ? undefined : IMPORT_MULTISIG_ITEM.label"
+        class="justify-start"
       />
+    </div>
+    <UDropdownMenu
+      v-else
+      :items="items"
+      :content="{ align: 'start', collisionPadding: 12 }"
+      :ui="{ content: collapsed ? 'w-64' : 'w-(--reka-dropdown-menu-trigger-width) min-w-64' }"
+    >
+      <button
+        type="button"
+        class="group flex w-full items-center gap-3 rounded-lg p-2 text-start ring ring-default transition-colors hover:bg-elevated/60 focus-visible:outline-2 focus-visible:outline-primary data-[state=open]:bg-elevated/60"
+        :class="collapsed ? 'justify-center ring-0 p-1' : 'bg-default'"
+        :aria-label="`Switch multisig. Current: ${selectedMultisig?.name ?? 'none'}`"
+      >
+        <KeySeal v-if="selectedMultisig" :address="selectedMultisig.publicKey" :size="collapsed ? 28 : 34" />
+        <span v-if="!collapsed" class="min-w-0 flex-1">
+          <span v-if="selectedMultisig?.labelled" class="block truncate text-sm font-semibold text-highlighted">{{ selectedMultisig.name }}</span>
+          <AddressLabel
+            v-else-if="selectedMultisig"
+            :address="selectedMultisig.publicKey"
+            :seal="0"
+            class="block"
+          />
+          <span class="block truncate text-xs text-muted">
+            <span class="figures">{{ quorum(selectedMultisig) }}</span> to approve
+          </span>
+        </span>
+        <UIcon v-if="!collapsed" name="i-lucide-chevrons-up-down" class="size-4 shrink-0 text-dimmed group-hover:text-muted" />
+      </button>
+
+      <template #multisig="{ item }">
+        <KeySeal :address="item.multisig.publicKey" :size="22" />
+        <span class="min-w-0 flex-1">
+          <span v-if="item.multisig.labelled" class="block truncate">{{ item.label }}</span>
+          <AddressLabel
+            v-else
+            :address="item.multisig.publicKey"
+            :seal="0"
+            class="block"
+          />
+          <span class="block text-xs text-muted figures">{{ quorum(item.multisig) }}</span>
+        </span>
+        <UBadge
+          v-if="item.multisig.openProposals"
+          color="warning"
+          variant="subtle"
+          size="sm"
+          class="figures"
+          :label="String(item.multisig.openProposals)"
+          :aria-label="`${item.multisig.openProposals} open proposals`"
+        />
+        <UIcon v-if="item.multisig.publicKey === selectedMultisig?.publicKey" name="i-lucide-check" class="size-4 text-primary" />
+      </template>
     </UDropdownMenu>
   </div>
 </template>

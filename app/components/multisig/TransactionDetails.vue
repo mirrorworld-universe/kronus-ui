@@ -119,6 +119,7 @@ function actionData(a: ConfigAction) {
 
 const dateTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : null);
 const threshold = computed(() => multisig.value?.threshold ?? null);
+const voters = computed(() => multisig.value?.voterCount ?? 0);
 
 const voteGroups = computed(() => {
   const p = proposal.value;
@@ -137,14 +138,17 @@ const noteText = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-5 text-sm">
+  <div class="space-y-6 text-sm whitespace-normal">
     <!-- What it does -->
     <section class="space-y-3">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 class="font-medium">
+        <h3 class="font-semibold text-highlighted">
           {{ backend.kind === "config" ? "Changes to the multisig" : backend.kind === "batch" ? "Batch" : "What it does" }}
         </h3>
-        <span v-if="vaultName" class="text-muted">Signed by {{ vaultName }}<span v-if="tx?.vaultAddress"> ({{ short(tx.vaultAddress) }})</span></span>
+        <span v-if="vaultName" class="flex items-center gap-1.5 text-muted">
+          signed by {{ vaultName }}
+          <AddressLabel v-if="tx?.vaultAddress" :address="tx.vaultAddress" :seal="16" />
+        </span>
       </div>
 
       <p v-if="!tx" class="text-muted">
@@ -172,12 +176,12 @@ const noteText = computed(() => {
         <li
           v-for="(ix, i) in instructions"
           :key="i"
-          class="rounded-md border border-default p-3"
+          class="rounded-lg bg-default p-4 ring ring-default"
         >
-          <div class="flex flex-wrap items-baseline gap-x-2">
-            <span class="text-muted">{{ i + 1 }}.</span>
-            <span class="font-medium">{{ ix.program ?? "Unknown program" }}</span>
-            <span v-if="ix.name">· {{ ix.name }}</span>
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="figures text-muted">{{ i + 1 }}.</span>
+            <span class="font-medium text-highlighted">{{ ix.program ?? "Unknown program" }}</span>
+            <span v-if="ix.name" class="key-text text-toned">{{ ix.name }}</span>
             <UBadge
               v-else
               color="warning"
@@ -187,41 +191,51 @@ const noteText = computed(() => {
               Not decoded
             </UBadge>
           </div>
-          <p v-if="ix.programId && !ix.program" class="mt-1 font-mono text-xs break-all text-muted">
-            Program {{ ix.programId }}
+          <p v-if="ix.programId && !ix.program" class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+            Program <AddressLabel
+              :address="ix.programId"
+              format="full"
+              :seal="16"
+              link
+            />
           </p>
-          <p v-if="!ix.name" class="mt-1 text-xs text-muted">
+          <p v-if="!ix.name" class="mt-1.5 text-xs text-muted">
             The index can't read this instruction ({{ ix.data.length / 2 }} bytes of data). Don't vote for it unless you know exactly what it does.
           </p>
 
-          <dl v-if="argLines(ix).length" class="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+          <dl v-if="argLines(ix).length" class="mt-3 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
             <template v-for="line in argLines(ix)" :key="line.key">
               <dt class="text-muted">
                 {{ line.key }}
               </dt>
-              <dd class="font-mono text-xs break-all">
+              <dd class="key-text text-[0.8125rem] break-all text-highlighted">
                 {{ line.value }}
               </dd>
             </template>
           </dl>
 
-          <dl v-if="ix.accounts.length" class="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-0.5 text-xs">
+          <dl v-if="ix.accounts.length" class="mt-3 grid grid-cols-[max-content_1fr] items-center gap-x-6 gap-y-1.5 border-t border-default pt-3 text-xs">
             <template v-for="(account, j) in ix.accounts" :key="j">
               <dt class="text-muted">
                 {{ account.name ?? `account ${j + 1}` }}
               </dt>
-              <dd class="break-all">
-                <ULink
+              <dd class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <AddressLabel
                   v-if="account.address"
-                  :to="createSolanaExplorerUrl(account.address)"
-                  target="_blank"
-                  class="font-mono underline decoration-dotted underline-offset-3"
-                >
-                  {{ account.address }}
-                </ULink>
+                  :address="account.address"
+                  format="full"
+                  :seal="16"
+                  link
+                />
                 <span v-else class="text-warning">unknown (lookup table)</span>
-                <span v-if="accountRole(account.address)" class="ms-2 font-medium">{{ accountRole(account.address) }}</span>
-                <span v-if="flags(account)" class="ms-2 text-muted">{{ flags(account) }}</span>
+                <UBadge
+                  v-if="accountRole(account.address)"
+                  :label="accountRole(account.address)!"
+                  color="neutral"
+                  variant="subtle"
+                  size="sm"
+                />
+                <span v-if="flags(account)" class="text-muted">{{ flags(account) }}</span>
               </dd>
             </template>
           </dl>
@@ -233,13 +247,13 @@ const noteText = computed(() => {
         <li
           v-for="(action, i) in actions"
           :key="i"
-          class="rounded-md border border-default p-3"
+          class="rounded-lg bg-default p-4 ring ring-default"
         >
-          <span class="text-muted">{{ i + 1 }}.</span>
-          <span v-if="describeAction(action)" class="break-all"> {{ describeAction(action) }}</span>
+          <span class="figures text-muted">{{ i + 1 }}.</span>
+          <span v-if="describeAction(action)" class="break-all text-highlighted"> {{ describeAction(action) }}</span>
           <template v-else>
-            <span class="font-medium"> {{ action.__kind ?? "Unknown change" }}</span>
-            <pre class="mt-1 font-mono text-xs whitespace-pre-wrap break-all text-muted">{{ actionData(action) }}</pre>
+            <span class="font-medium text-highlighted"> {{ action.__kind ?? "Unknown change" }}</span>
+            <pre class="key-text mt-1.5 text-xs whitespace-pre-wrap break-all text-muted">{{ actionData(action) }}</pre>
           </template>
         </li>
       </ol>
@@ -258,7 +272,7 @@ const noteText = computed(() => {
         v-if="backend.memo"
         color="neutral"
         variant="subtle"
-        icon="i-lucide-info"
+        icon="i-lucide-message-square-quote"
         title="Memo, written by the proposer"
         :description="`“${backend.memo}” This is the proposer's own text; the instructions above are what actually runs.`"
       />
@@ -266,57 +280,107 @@ const noteText = computed(() => {
         v-if="backend.note"
         color="neutral"
         variant="subtle"
-        icon="i-lucide-info"
+        icon="i-lucide-message-square-quote"
         :title="`Note from ${short(backend.note.by)}, stored off chain`"
         :description="noteText"
       />
     </section>
 
     <!-- Votes and timing -->
-    <section class="grid gap-4 sm:grid-cols-2">
-      <div class="space-y-1">
-        <h3 class="font-medium">
+    <section class="grid gap-6 sm:grid-cols-2">
+      <div class="space-y-2.5">
+        <h3 class="font-semibold text-highlighted">
           Votes
-          <span v-if="proposal && threshold" class="font-normal text-muted">· {{ proposal.approved.length }} approved, {{ threshold }} needed</span>
         </h3>
         <p v-if="!proposal" class="text-muted">
           No proposal account, so no votes to show.
         </p>
         <template v-else>
-          <p v-for="group in voteGroups" :key="group.label">
-            <span class="me-1 text-muted">{{ group.label }}:</span>
-            <span v-for="(voter, i) in group.list" :key="voter" class="font-mono text-xs">
-              {{ short(voter) }}<span v-if="isYou(voter)" class="font-sans"> (you)</span>{{ i < group.list.length - 1 ? ", " : "" }}
-            </span>
-          </p>
+          <QuorumMeter
+            v-if="threshold"
+            :approved="proposal.approved.length"
+            :rejected="proposal.rejected.length"
+            :threshold="threshold"
+            :voters="voters"
+          />
+          <div v-for="group in voteGroups" :key="group.label" class="space-y-1">
+            <p class="text-xs text-muted">
+              {{ group.label }}
+            </p>
+            <ul class="flex flex-wrap gap-x-4 gap-y-1">
+              <li v-for="voter in group.list" :key="voter" class="flex items-center gap-1.5">
+                <AddressLabel :address="voter" :seal="16" />
+                <UBadge
+                  v-if="isYou(voter)"
+                  label="You"
+                  color="primary"
+                  variant="subtle"
+                  size="sm"
+                />
+              </li>
+            </ul>
+          </div>
           <p v-if="!voteGroups.length" class="text-muted">
             No votes yet.
           </p>
         </template>
       </div>
 
-      <div class="space-y-1">
-        <h3 class="font-medium">
+      <div class="space-y-2.5">
+        <h3 class="font-semibold text-highlighted">
           History
         </h3>
-        <p v-if="backend.created">
-          <span class="me-1 text-muted">Proposed</span> {{ dateTime(backend.created.blockTime) ?? "" }}
-          <span v-if="backend.created.by"> by <span class="font-mono text-xs">{{ short(backend.created.by) }}</span></span>
-          · <ULink :to="explorerUrl('tx', backend.created.signature)" target="_blank" class="underline decoration-dotted underline-offset-3">view</ULink>
-        </p>
-        <p v-if="backend.timeLockEndsAt && !backend.executed">
-          <span class="me-1 text-muted">Can execute from</span> {{ dateTime(backend.timeLockEndsAt) }}
-        </p>
-        <p v-if="backend.executed">
-          <span class="me-1 text-muted">Executed</span> {{ dateTime(backend.executed.blockTime) ?? "" }}
-          · <ULink :to="explorerUrl('tx', backend.executed.signature)" target="_blank" class="underline decoration-dotted underline-offset-3">view</ULink>
-        </p>
-        <p v-if="tx">
-          <span class="me-1 text-muted">Transaction account</span>
-          <ULink :to="createSolanaExplorerUrl(tx.address)" target="_blank" class="font-mono text-xs underline decoration-dotted underline-offset-3">
-            {{ short(tx.address) }}
-          </ULink>
-        </p>
+        <dl class="grid grid-cols-[max-content_1fr] items-center gap-x-6 gap-y-1.5">
+          <template v-if="backend.created">
+            <dt class="text-muted">
+              Proposed
+            </dt>
+            <dd class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="figures">{{ dateTime(backend.created.blockTime) ?? "Time unknown" }}</span>
+              <template v-if="backend.created.by">
+                by <AddressLabel :address="backend.created.by" :seal="16" />
+              </template>
+              <ULink :to="explorerUrl('tx', backend.created.signature)" target="_blank" class="text-muted underline decoration-dotted underline-offset-3 hover:text-highlighted">
+                view
+              </ULink>
+            </dd>
+          </template>
+          <template v-if="backend.timeLockEndsAt && !backend.executed">
+            <dt class="text-muted">
+              Can execute from
+            </dt>
+            <dd class="figures">
+              {{ dateTime(backend.timeLockEndsAt) }}
+            </dd>
+          </template>
+          <template v-if="backend.executed">
+            <dt class="text-muted">
+              Executed
+            </dt>
+            <dd class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="figures">{{ dateTime(backend.executed.blockTime) ?? "Time unknown" }}</span>
+              <ULink :to="explorerUrl('tx', backend.executed.signature)" target="_blank" class="text-muted underline decoration-dotted underline-offset-3 hover:text-highlighted">
+                view
+              </ULink>
+            </dd>
+          </template>
+          <template v-if="tx">
+            <dt class="text-muted">
+              Transaction account
+            </dt>
+            <dd>
+              <AddressLabel :address="tx.address" :seal="16" link />
+            </dd>
+          </template>
+          <template v-if="proposal">
+            <dt class="text-muted">
+              Proposal account
+            </dt>
+            <dd>
+              <AddressLabel :address="proposal.address" :seal="16" link />
+            </dd>
+          </template>
+        </dl>
       </div>
     </section>
   </div>

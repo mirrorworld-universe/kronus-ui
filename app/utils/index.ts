@@ -53,11 +53,9 @@ export const usdAmountFormatter = Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-export const tokenAmountFormatter = Intl.NumberFormat("en-US", {
-  currencySign: "standard",
-  // minimumFractionDigits: 2,
-  // minimumSignificantDigits: 3
-});
+// Balances, to 4 decimals like an account's total. More digits wouldn't be exact: a SOL balance
+// arrives from the RPC as a float.
+export const tokenAmountFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
 /**
  * A decimal amount as integer base units (lamports, token units), without floating-point error:

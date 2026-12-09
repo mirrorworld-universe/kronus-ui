@@ -204,6 +204,9 @@ export function toIMultisig(m: ApiMultisig): IMultisig {
     name: m.name ?? `Multisig ${shortAddress(m.address)}`,
     description: m.description,
     threshold: m.threshold,
+    memberCount: m.members.length,
+    voterCount: m.members.filter(member => member.permissions.vote).length,
+    openProposals: (m.pending?.active ?? 0) + (m.pending?.approved ?? 0),
     creator: "",
     createdAt: null,
     updatedAt: null,
@@ -351,7 +354,7 @@ export function toTransactionQueryResult(multisigAddress: string, t: ApiTransact
 
 /**
  * Type, amount and mint come from the message. The proposer's note (unverified) only fills in what a
- * plain token transfer doesn't carry (mint, decimals); `fromNote` says when it did.
+ * plain token transfer doesn't carry (mint, decimals); summarizeTransaction says when a shown amount came from it.
  */
 export type TransactionMetadata = {
   type: TransactionType;
@@ -364,8 +367,8 @@ export type TransactionMetadata = {
   to?: string | null;
   /** The amount in base units, exactly as in the message. */
   raw?: string;
-  /** True when the amount or mint came from the proposer's note, not from chain data. */
-  fromNote?: boolean;
+  /** Decimals as the message states them (SOL and checked token transfers); a plain token transfer has none. */
+  decimals?: number;
 };
 
 function metadataFor(t: ApiTransaction): TransactionMetadata {
@@ -385,7 +388,7 @@ function metadataFor(t: ApiTransaction): TransactionMetadata {
     from: transfer.from,
     to: transfer.to,
     raw: transfer.raw.toString(),
-    fromNote: transfer.decimals === null || (transfer.assetType === TransferAssetType.SPL && !transfer.mint),
+    decimals: transfer.decimals ?? undefined,
   };
 }
 

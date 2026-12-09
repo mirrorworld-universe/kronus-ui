@@ -67,7 +67,9 @@ const sendingVaultTokensList = computed(() => (sendingValue.value?.tokens || [])
 })));
 const sendingVaultTokenValue = ref(sendingVaultTokensList.value[0]);
 
-const amountHelperText = computed(() => sendingVaultTokenValue.value ? `Balance: ${sendingVaultTokenValue.value?.uiAmount} ${sendingVaultTokenValue.value?.symbol}` : undefined);
+const amountHelperText = computed(() => sendingVaultTokenValue.value
+  ? `Balance: ${tokenAmountFormatter.format(sendingVaultTokenValue.value.uiAmount)} ${sendingVaultTokenValue.value.symbol}`
+  : undefined);
 
 watchEffect(() => {
   (vaults.value || []).forEach((vault) => {
@@ -81,7 +83,7 @@ const sendTokenData = reactive({
   note: ""
 });
 
-// Checks shown under the fields; Initiate stays off until they pass.
+// Checks shown under the fields; "Propose transfer" stays off until they pass.
 const recipientError = computed(() => {
   const to = sendTokenData.receipientAddress.trim();
   if (!to) return undefined;
@@ -103,7 +105,7 @@ const amountError = computed(() => {
   } catch (error: any) {
     return error.message as string;
   }
-  if (/^\d+$/.test(token.amount) && units > BigInt(token.amount)) return `That's more than the account holds (${token.uiAmount} ${token.symbol}).`;
+  if (/^\d+$/.test(token.amount) && units > BigInt(token.amount)) return `That's more than the account holds (${tokenAmountFormatter.format(token.uiAmount)} ${token.symbol}).`;
   return undefined;
 });
 
@@ -261,6 +263,8 @@ async function proposeSendTokenTransaction() {
     }
   } catch (error: any) {
     console.error(error);
+    // The proposal's progress toast stays open until it finishes; close it, keep the error.
+    toast.clear();
     toast.add({
       title: "Couldn't propose the transfer",
       color: "error",
@@ -268,7 +272,6 @@ async function proposeSendTokenTransaction() {
     });
   } finally {
     pending.value = false;
-    toast.clear();
   }
 }
 </script>
@@ -325,7 +328,18 @@ async function proposeSendTokenTransaction() {
                 :error="recipientError"
                 required
               >
-                <UInput v-model="sendTokenData.receipientAddress" class="w-full" placeholder="Enter the recipient address" />
+                <div class="flex w-full items-center gap-3">
+                  <span class="flex size-8 shrink-0 items-center justify-center">
+                    <KeySeal v-if="isBase58Address(sendTokenData.receipientAddress.trim())" :address="sendTokenData.receipientAddress.trim()" :size="30" />
+                    <span v-else class="size-7 rounded-full border border-dashed border-accented" />
+                  </span>
+                  <UInput
+                    v-model="sendTokenData.receipientAddress"
+                    class="w-full"
+                    placeholder="Paste the recipient's address"
+                    :ui="{ base: 'key-text' }"
+                  />
+                </div>
                 <template #help>
                   <p class="flex items-start gap-1.5 text-xs text-warning">
                     <UIcon name="i-lucide-info" class="size-4 shrink-0" />
@@ -333,7 +347,7 @@ async function proposeSendTokenTransaction() {
                   </p>
                 </template>
               </UFormField>
-              <hr>
+              <USeparator />
               <UFormField
                 label="Amount"
                 class="w-full"
@@ -345,16 +359,16 @@ async function proposeSendTokenTransaction() {
                 <UFieldGroup class="w-full" size="xl">
                   <UInput
                     v-model="sendTokenData.amount"
-                    placeholder="Enter Amount"
+                    placeholder="Amount"
                     class="w-full"
                     size="xl"
                     type="number"
                   />
-                  <USelectMenu v-model="sendingVaultTokenValue" :items="sendingVaultTokensList" class="flex-shrink-0 w-32">
+                  <USelectMenu v-model="sendingVaultTokenValue" :items="sendingVaultTokensList" class="w-40 shrink-0">
                     <template #default="{ modelValue }">
-                      <div v-if="modelValue" class="flex items-center gap-2 leading-0">
+                      <div v-if="modelValue" class="flex min-w-0 items-center gap-2">
                         <UAvatar size="xs" :alt="modelValue.symbol" :src="modelValue.symbol === 'SOL' ? '/sol.png' : modelValue.metadata?.image!" />
-                        <span class="leading-0">{{ modelValue.symbol }}</span>
+                        <span class="truncate">{{ modelValue.symbol }}</span>
                       </div>
                     </template>
                     <template #item-leading="{ item }">
@@ -370,23 +384,20 @@ async function proposeSendTokenTransaction() {
               <UFormField
                 label="Note"
                 class="w-full"
+                help="Saved on chain with the proposal, so anyone can read it."
               >
                 <UTextarea
                   v-model="sendTokenData.note"
-                  color="neutral"
-                  variant="subtle"
                   class="w-full"
-                  placeholder="Add a note ..."
+                  placeholder="What it's for"
                 />
               </UFormField>
             </div>
           </template>
           <template #footer>
             <UButton
-              label="Initiate"
-              color="neutral"
-              variant="solid"
-              size="xl"
+              label="Propose transfer"
+              size="lg"
               :loading="pending"
               :disabled="pending || !canInitiate"
               @click="proposeSendTokenTransaction"

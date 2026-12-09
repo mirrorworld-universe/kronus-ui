@@ -435,7 +435,7 @@ export function formatBalances(balances: TokenBalanceWithPrice[]): FormattedToke
   }));
 }
 
-const SOL_MINT = "So11111111111111111111111111111111111111112";
+export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const solAmountFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
 /**

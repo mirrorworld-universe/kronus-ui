@@ -11,6 +11,11 @@ export interface IMultisig {
   name: string;
   description: string | null;
   threshold: number;
+  /** Members, and those of them allowed to vote (the quorum's size). */
+  memberCount: number;
+  voterCount: number;
+  /** Proposals still open (voting, or approved and not executed), as the backend last read them. */
+  openProposals: number;
   creator: string;
   createdAt: string | null;
   updatedAt: string | null;
