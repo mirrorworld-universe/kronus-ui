@@ -10,9 +10,10 @@ member signs anything, the app re-reads the account from the chain and compares.
 from the wallet straight to the chain; no server holds a key.
 
 - Nuxt 4 as a static single-page app (`ssr: false`, built with `nuxt generate`)
-- Nuxt UI 4 and Tailwind CSS 4. The Geist font is self-hosted and every icon is bundled, so pages
-  make no requests to Google Fonts or Iconify.
-- `@sqds/multisig` 2.1 and `@solana/web3.js` 1.98; wallets through `solana-wallets-vue`
+- Nuxt UI 4 and Tailwind CSS 4. The fonts (Archivo and Atkinson Hyperlegible Mono) are self-hosted
+  and every icon is bundled, so pages make no requests to Google Fonts or Iconify.
+- `@sqds/multisig` 2.1 and `@solana/web3.js` 1.98; wallets through `solana-wallets-vue`, which finds
+  any installed Wallet Standard wallet
 - The Vercel AI SDK (`@ai-sdk/vue`) for the read-only assistant panel, shown only when the API
   offers it
 
