@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import * as multisig from "@sqds/multisig";
-import { ref, computed, watch } from "vue";
-import type { StepperItem } from "@nuxt/ui";
-import { useForm, useField } from "vee-validate";
-import { object, string, custom, array, number } from "zod";
-import { toTypedSchema } from "@vee-validate/zod";
+import { ref, computed, watch, reactive } from "vue";
+import type { FormErrorEvent, FormSubmitEvent, StepperItem } from "@nuxt/ui";
+import { z } from "zod";
 import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "solana-wallets-vue";
 import { types } from "@sqds/multisig";
 import { useWalletConnection } from "~/composables/useWalletConnection";
 import { useConnection } from "~/composables/useConnection";
 import { NETWORK_OPTIONS } from "~/utils/constants";
+import { solanaPublicKey } from "~/utils/schemas";
 
 const { walletAddress } = useWalletConnection();
 const { network, setNetwork } = useConnection();
@@ -18,108 +17,96 @@ const networkOptions = ref(NETWORK_OPTIONS);
 const wallet = useWallet();
 
 const items: StepperItem[] = [
-  { value: "details", title: "Multisig Details", description: "Name and describe your Multisig" },
-  { value: "members", title: "Members & Threshold", description: "Add wallet addresses and set confirmations" },
-  { value: "review", title: "Review", description: "Review and create your Multisig" }
+  { value: "details", title: "Name", description: "What members will call it" },
+  { value: "members", title: "Members", description: "Who signs, and how many must agree" },
+  { value: "review", title: "Review", description: "Check, then create it" }
 ] as const;
 
-type StepperValue = (typeof items)[number]["value"];
+type StepperValue = "details" | "members" | "review";
+const STEP_ORDER: StepperValue[] = ["details", "members", "review"];
 const activeStep = ref<StepperValue>("details");
 
 const toast = useToast();
 
-interface Member {
-  address: string;
-  label?: string;
-  error?: string;
-}
+const MAX_MEMBERS = 10;
 
-interface FormValues {
-  name: string;
-  description?: string;
-  members: Member[];
-  threshold: number;
-}
-
-interface FormErrors {
-  name?: string;
-  description?: string;
-  members?: Array<{
-    address?: string;
-    label?: string;
-  }>;
-  threshold?: string;
-}
-
-// Custom Zod validator for Solana public keys
-const isSolanaPublicKey = custom<string>((value) => {
-  try {
-    if (typeof value !== "string") return false;
-    new PublicKey(value);
-    return true;
-  } catch {
-    return false;
-  }
-}, "Invalid Solana public key");
-
-// Validation schema for the multisig details
-const multisigSchema = object({
-  name: string()
-    .min(1, "Name is required")
-    .max(32, "Name must be less than 32 characters"),
-  description: string()
-    .max(64, "Description must be less than 64 characters")
-    .optional(),
-  members: array(object({
-    address: isSolanaPublicKey,
-    label: string().max(32, "Label must be less than 32 characters").optional()
+const multisigSchema = z.object({
+  name: z.string().trim().min(1, "Give the multisig a name").max(32, "Use at most 32 characters"),
+  description: z.string().max(64, "Use at most 64 characters").optional(),
+  members: z.array(z.object({
+    address: solanaPublicKey,
+    label: z.string().max(32, "Use at most 32 characters").optional(),
   }))
-    .min(1, "At least one member is required")
-    .max(10, "Maximum 10 members allowed"),
-  threshold: number()
-    .refine((val) => {
-      const num = parseInt(String(val));
-      return !isNaN(num) && num > 0;
-    }, "Threshold must be a positive number")
+    .min(1, "Add at least one member")
+    .max(MAX_MEMBERS, `Add at most ${MAX_MEMBERS} members`)
+    .refine(list => new Set(list.map(m => m.address.trim())).size === list.length, "Each member can only be added once"),
+  threshold: z.number().int().min(1, "At least one approval is needed"),
+}).refine(data => data.threshold <= data.members.length, {
+  error: "The threshold can't be higher than the number of members",
+  path: ["threshold"],
 });
 
-const { handleSubmit, errors, values } = useForm<FormValues>({
-  validationSchema: toTypedSchema(multisigSchema),
-  initialValues: {
-    name: "",
-    description: "",
-    members: [{ address: walletAddress.value || "", label: "" }],
-    threshold: 1
-  }
+type FormValues = z.input<typeof multisigSchema>;
+type Member = FormValues["members"][number];
+
+const state = reactive<FormValues>({
+  name: "",
+  description: "",
+  members: [{ address: walletAddress.value || "", label: "" }],
+  threshold: 1,
 });
 
+const form = useTemplateRef("form");
 const router = useRouter();
 const route = useRoute();
-const { value: name } = useField<string>("name");
-const { value: description } = useField<string>("description");
-const { value: members } = useField<Member[]>("members");
-const { value: threshold } = useField<number>("threshold");
 
 // Watch for network changes and update the connection manager
 watch(network, (newNetwork) => {
   if (newNetwork) {
     setNetwork(newNetwork);
     router.push(`${route.path}?network=${newNetwork}`);
-    // console.log("Network changed to", newNetwork);
-    // console.log("Connection established to", connectionManager.getCurrentConnection().rpcEndpoint);
   }
 });
 
-const formErrors = computed(() => errors.value as FormErrors);
+/** The form fields each step owns, checked before moving past that step. */
+function fieldsOf(step: StepperValue): string[] {
+  if (step === "details") return ["name", "description"];
+  if (step === "members") {
+    return ["members", "threshold", ...state.members.flatMap((_, i) => [`members.${i}.address`, `members.${i}.label`])];
+  }
+  return [];
+}
+
+async function goToStep(step: StepperValue) {
+  const from = STEP_ORDER.indexOf(activeStep.value);
+  const to = STEP_ORDER.indexOf(step);
+  // Going back needs no checks; going forward checks every step being passed.
+  if (to > from) {
+    const names = STEP_ORDER.slice(from, to).flatMap(fieldsOf);
+    const valid = await form.value?.validate({ name: names as never, silent: true });
+    if (valid === false) return;
+  }
+  activeStep.value = step;
+}
+
+// A failed submit goes back to the first step with an error.
+function onError(event: FormErrorEvent) {
+  const first = event.errors[0]?.name ?? "";
+  activeStep.value = first.startsWith("members") || first === "threshold" ? "members" : "details";
+}
+
 const isLoading = ref(false);
-const onSubmit = handleSubmit(async (formValues) => {
+async function onSubmit(event: FormSubmitEvent<z.output<typeof multisigSchema>>) {
+  const values = event.data;
   try {
     isLoading.value = true;
 
-    const { signature, multisigAddress } = await createMultisig(
+    const { signature, multisigAddress, labelError } = await createMultisig(
       wallet,
       wallet.publicKey.value!,
-      wallet.publicKey.value!,
+      // No config authority: changing members, threshold or time lock needs the multisig's own vote.
+      // (With one, that single key could rewrite the multisig without any vote.)
+      null,
       // No timelock
       0,
       values.members.map(mem => ({
@@ -127,17 +114,21 @@ const onSubmit = handleSubmit(async (formValues) => {
         permissions: types.Permissions.all()
       })),
       values.threshold,
-      wallet.publicKey.value,
-      name.value,
-      description.value,
+      // Rent collector: the multisig's main account
+      null,
+      values.name,
+      values.description ?? "",
       `Create multisig for ${wallet.publicKey.value?.toBase58()} at ${Date.now()}`
     );
 
-    // Rest of your submission logic...
-    console.log("Form values:", formValues);
-
-    console.log("Created multisig at address", multisigAddress);
-    console.log("Hash", signature);
+    console.log("Created multisig at address", multisigAddress, "in", signature);
+    if (labelError) {
+      toast.add({
+        title: "Multisig created; its name wasn't saved",
+        description: `${labelError}. A member can set the name later.`,
+        color: "warning"
+      });
+    }
 
     emit("created");
     emitter.emit("multisigs:refresh");
@@ -151,371 +142,318 @@ const onSubmit = handleSubmit(async (formValues) => {
     router.push(`/squads/${firstVaultPublicKey.toBase58()}/home?network=${network.value}`);
 
     toast.add({
-      title: "Success!",
-      description: `Successfully created new multisig key ${multisigAddress}`,
+      title: "Multisig created",
+      description: `Its address is ${multisigAddress}.`,
       actions: [{
-        icon: "i-lucide-eye",
-        label: "Go to vault",
-        color: "success",
+        icon: "i-lucide-link",
+        label: "View transaction",
+        color: "neutral",
         variant: "outline",
         onClick: (e) => {
           e?.stopPropagation();
-          navigator.clipboard.writeText(multisigAddress);
-          router.push(`/squads/${firstVaultPublicKey.toBase58()}/treasury?network=${network.value}`);
-        }
-      },
-      {
-        icon: "i-lucide-link",
-        label: "View ",
-        color: "success",
-        variant: "soft",
-        onClick: (e) => {
-          e?.stopPropagation();
-          window.open(`https://explorer.sonic.game/tx/${signature}`);
+          window.open(explorerUrl("tx", signature));
         }
       }]
     });
   } catch (error) {
-    console.error("Error submitting form:", error);
+    console.error("Error creating the multisig:", error);
   } finally {
     isLoading.value = false;
   }
+}
+
+/** Distinct valid addresses entered so far: the most approvals the threshold can ask for. */
+const validMemberCount = computed(() => new Set(
+  state.members
+    .map(member => member.address.trim())
+    .filter(address => solanaPublicKey.safeParse(address).success)
+).size);
+
+watch(validMemberCount, (count) => {
+  if (state.threshold > count) state.threshold = Math.max(1, count);
 });
 
-function goToStep(step: StepperValue) {
-  activeStep.value = step;
-  // // Validate current step before moving
-  // if (step === "members" && !errors.value?.name) {
-  // } else if (step === "review" && !errors.value?.members) {
-  //   activeStep.value = step;
-  // }
-}
-const validMembers = computed(() => members.value.filter(member => member.address.trim() !== "" && !isSolanaPublicKey.safeParse(member.address.trim()).error));
-const validDedupedMembers = computed(() => new Set([...validMembers.value]));
-const nonEmptyMembers = computed(() => validDedupedMembers.value.size);
-
-const updateMemberField = async (index: number, field: keyof Member, value: string | number) => {
-  if (members.value) {
-    const newValue = field === "address" ? String(value) : value;
-    members.value[index] = {
-      ...members.value[index],
-      [field]: newValue,
-      error: field === "address" && String(value).trim() !== "" ? isSolanaPublicKey.safeParse(newValue).error ? "Invalid Solana public key" : undefined : undefined
-    } as Member;
-  }
-};
-
 const removeMember = (index: number) => {
-  if (members.value && members.value.length > 1) {
-    // Don't allow removing if it's the connected wallet
-    if (members.value[index]?.address === walletAddress.value) {
-      return;
-    }
-    members.value = members.value.filter((_, i) => i !== index);
-
-    // Adjust threshold if needed
-    if (threshold.value > members.value.length) {
-      threshold.value = members.value.length;
-    }
-  }
+  // The connected wallet stays a member: it pays for and signs the creation.
+  if (state.members.length <= 1 || state.members[index]?.address === walletAddress.value) return;
+  state.members.splice(index, 1);
 };
 
 const addMember = () => {
-  if (members.value) {
-    members.value.push({ address: "", label: "" });
-  }
+  if (state.members.length < MAX_MEMBERS) state.members.push({ address: "", label: "" } satisfies Member);
 };
-
-const hasInvalidAddresses = computed(() => !!members.value.find(member => member.error));
 
 const emit = defineEmits(["cancel", "created"]);
 </script>
 
 <template>
-  <form class="flex flex-col gap-8 h-full px-4 pt-8 pb-16 justify-start items-center sm:gap-12" @submit.prevent="onSubmit">
+  <UForm
+    ref="form"
+    :schema="multisigSchema"
+    :state="state"
+    class="mx-auto w-full max-w-2xl px-1 pt-2 pb-16"
+    @submit="onSubmit"
+    @error="onError"
+  >
     <UStepper
       v-model="activeStep"
       :items="items"
+      size="sm"
+      class="w-full"
+      :ui="{ content: 'pt-10' }"
     >
       <template #content="{ item }">
-        <!-- Details -->
-        <div v-if="item.value === 'details'" class="w-full flex flex-col items-center justify-center space-y-8 pt-4">
-          <div class="max-w-1/2 flex flex-col justify-center items-center space-y-4 text-center">
-            <h3 class="font-semibold text-3xl">
-              Secure your Sonic SVM assets with ease.
-            </h3>
-            <div class="text-secondary-100">
-              Give your Multisig a name. You can always adjust the Multisig details later
-            </div>
-            <NuxtLink to="/import" class="text-xs underline decoration-dashed transition-colors text-primary-100 underline-offset-3 hover:text-primary flex items-center gap-1">
-              Already have a multisig? Import it instead.
-            </NuxtLink>
-          </div>
-          <div />
-          <UCard variant="soft" class="w-full">
-            <template #header>
-              <h3 class="font-medium text-lg">
-                Create a Multisig
-              </h3>
-            </template>
+        <!-- Name -->
+        <section v-if="item.value === 'details'" class="space-y-6">
+          <header class="space-y-2">
+            <h2 class="text-2xl font-semibold text-highlighted [font-stretch:112.5%]">
+              Create a multisig
+            </h2>
+            <p class="text-muted">
+              A shared account that moves funds only when enough members approve. You can rename it later.
+            </p>
+          </header>
 
-            <div class="w-full flex flex-col justify-center space-y-4 text-center">
+          <div class="space-y-5 rounded-lg bg-default p-5 ring ring-default">
+            <UFormField name="name" label="Name" required>
               <UInput
-                v-model="name"
+                v-model="state.name"
                 name="name"
-                variant="soft"
-                placeholder="Multisig name"
-                :ui="{ trailing: 'pe-1' }"
-                size="xl"
-              >
-                <template v-if="formErrors?.name" #help>
-                  <span class="text-red-500">{{ formErrors.name }}</span>
-                </template>
-              </UInput>
-              <UFormField label="Network" class="w-full">
+                class="w-full"
+                size="lg"
+                placeholder="Treasury"
+              />
+            </UFormField>
+            <UFormField name="description" label="Description" hint="Optional, up to 64 characters">
+              <UInput
+                v-model="state.description"
+                name="description"
+                class="w-full"
+                placeholder="Pays for operations and payroll"
+              />
+            </UFormField>
+            <UFormField label="Network">
               <USelect
                 v-model="network"
-                :items="networkOptions.map(option => option.value)"
-                variant="soft"
-                placeholder="Select network"
+                :items="networkOptions.map(option => ({ label: `Sonic ${option.value}`, value: option.value }))"
+                value-key="value"
                 class="w-full"
               />
-              </UFormField>
+            </UFormField>
+          </div>
 
-              <UFormField label="Multisig description" class="w-full">
-                <UInput
-                  v-model="description"
-                  name="description"
-                  class="w-full"
-                  variant="soft"
-                  placeholder="Description (max 64 characters)"
-                >
-                  <template v-if="formErrors?.description" #help>
-                    <span class="text-red-500">{{ formErrors.description }}</span>
-                  </template>
-                </UInput>
-              </UFormField>
-            </div>
-
-            <template #footer>
-              <div class="flex items-center justify-end space-x-4">
-                <UButton class="w-full justify-center" variant="soft" @click="emit('cancel')">
-                  Cancel
-                </UButton>
-                <UButton class="w-full justify-center" variant="solid" @click="goToStep('members')">
-                  Next
-                </UButton>
-              </div>
-            </template>
-          </UCard>
-        </div>
-
-        <!-- Members -->
-
-        <div v-if="item.value === 'members'" class="w-full flex flex-col items-center justify-center space-y-6 pt-4">
-          <div class="max-w-2/3 flex flex-col justify-center items-center space-y-4 text-center">
-            <h3 class="font-semibold text-3xl">
-              And Members and configure your multisig security
-            </h3>
-            <div class="text-secondary-100">
-              Add your team members and set threshold
+          <div class="flex items-center justify-between gap-4">
+            <NuxtLink to="/import" class="text-sm text-muted underline decoration-dotted underline-offset-3 hover:text-highlighted">
+              Already have a multisig? Import it
+            </NuxtLink>
+            <div class="flex gap-2">
+              <UButton
+                label="Cancel"
+                color="neutral"
+                variant="ghost"
+                @click="emit('cancel')"
+              />
+              <UButton label="Next" trailing-icon="i-lucide-arrow-right" @click="goToStep('members')" />
             </div>
           </div>
-          <div />
-          <UCard variant="subtle">
-            <template #header>
-              <h3 class="font-medium text-lg">
-                Add initial multisig members
-              </h3>
-            </template>
+        </section>
 
-            <div class="space-y-4">
-              <div v-for="(member, index) in members" :key="index" class="w-full flex flex-col gap-2">
-                <div class="flex justify-start items-start gap-4">
-                  <div class="flex-1 flex flex-col gap-1">
-                    <UFormField :id="`members.${index}.label`" :error="members[index]?.error">
-                      <UInput
-                        :name="`members.${index}.address`"
-                        :model-value="members[index]?.address || ''"
-                        placeholder="Enter wallet address"
-                        variant="soft"
-                        :ui="{
-                          base: formErrors?.members?.[index]?.address ? 'relative border-red-500 dark:border-red-500' : 'relative'
-                        }"
-                        class="w-full"
-                        :disabled="members[index]?.address === walletAddress"
-                        @update:model-value="(value: string) => updateMemberField(index, 'address', value)"
-                      >
-                        <template v-if="members[index]?.address !== walletAddress" #trailing>
-                          <UButton
-                            color="neutral"
-                            variant="link"
-                            size="sm"
-                            icon="i-lucide-trash"
-                            aria-label="Clear input"
-                            @click="removeMember(index)"
-                          />
-                        </template>
-                      </UInput>
-                    </UFormField>
-                  </div>
+        <!-- Members and threshold -->
+        <section v-if="item.value === 'members'" class="space-y-6">
+          <header class="space-y-2">
+            <h2 class="text-2xl font-semibold text-highlighted [font-stretch:112.5%]">
+              Members and approvals
+            </h2>
+            <p class="text-muted">
+              Add the wallets that will sign, then choose how many of them must approve each transaction.
+            </p>
+          </header>
 
+          <div class="space-y-4 rounded-lg bg-default p-5 ring ring-default">
+            <ul class="space-y-3">
+              <li v-for="(member, index) in state.members" :key="index" class="flex items-start gap-3">
+                <span class="mt-1.5 flex size-7 shrink-0 items-center justify-center">
+                  <KeySeal v-if="isBase58Address(member.address.trim())" :address="member.address.trim()" :size="26" />
+                  <span v-else class="size-6 rounded-full border border-dashed border-accented" />
+                </span>
+                <UFormField :name="`members.${index}.address`" class="min-w-0 flex-1">
                   <UInput
-                    :name="`members.${index}.label`"
-                    :model-value="members[index]?.label || ''"
-                    placeholder="Optional label"
-                    variant="soft"
-                    @update:model-value="(value: string) => updateMemberField(index, 'label', value)"
+                    v-model="member.address"
+                    placeholder="Wallet address"
+                    class="w-full"
+                    :ui="{ base: 'key-text' }"
+                    :disabled="index === 0 && member.address === walletAddress"
                   />
-                </div>
+                </UFormField>
+                <UFormField :name="`members.${index}.label`" class="w-36">
+                  <UInput v-model="member.label" placeholder="Label" class="w-full" />
+                </UFormField>
+                <UButton
+                  v-if="!(index === 0 && member.address === walletAddress)"
+                  class="mt-0.5"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-lucide-x"
+                  :aria-label="`Remove member ${index + 1}`"
+                  @click="removeMember(index)"
+                />
+                <UBadge
+                  v-else
+                  label="You"
+                  color="primary"
+                  variant="subtle"
+                  class="mt-2"
+                />
+              </li>
+            </ul>
+            <UFormField name="members" />
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <UButton
+                label="Add member"
+                icon="i-lucide-plus"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                :disabled="state.members.length >= MAX_MEMBERS"
+                @click="addMember"
+              />
+              <p class="text-xs text-muted">
+                Add only wallets that can sign. Exchange deposit addresses can't.
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-4 rounded-lg bg-default p-5 ring ring-default">
+            <div class="flex flex-wrap items-end justify-between gap-4">
+              <div class="space-y-1">
+                <h3 class="font-medium text-highlighted">
+                  Approvals needed
+                </h3>
+                <p class="text-sm text-muted">
+                  <span class="figures">{{ state.threshold }}</span> of <span class="figures">{{ Math.max(1, validMemberCount) }}</span> members must approve before a transaction can run.
+                </p>
               </div>
-
-              <UButton variant="ghost" icon="i-heroicons-plus" @click="addMember">
-                Add Member
-              </UButton>
-
-              <UAlert
-                class="bg-transparent w-full px-0"
-                :ui="{
-                  description: 'text-xs'
-                }"
-                color="warning"
-                variant="soft"
-                description="Only add wallets that you fully control. Do not add CEX addresses, as they can't be used to sign transactions."
-                icon="i-lucide-info"
+              <QuorumMeter
+                :approved="0"
+                :threshold="state.threshold"
+                :voters="Math.max(1, validMemberCount)"
+                bare
               />
             </div>
-
-            <div class="flex flex-col gap-4">
-              <div class="flex flex-col gap-2">
-                <h3 class="text-base font-medium">
-                  Set confirmation threshold
-                </h3>
-                <div class="text-secondary-50 text-xs">
-                  Number of confirmations required ({{ threshold }} out of {{ nonEmptyMembers }})
-                </div>
-              </div>
-              <div />
-              <UFormField class="w-full flex flex-col">
-                <USlider
-                  v-model="threshold"
-                  :min="1"
-                  :max="nonEmptyMembers"
-                  :default-value="1"
-                  size="xs"
-                />
-                <div class="flex justify-between items-center mt-2">
-                  <div v-for="(_, index) in nonEmptyMembers" :key="`${index}-count`" class="text-sm">
-                    {{ index + 1 }}
-                  </div>
-                </div>
-              </UFormField>
-            </div>
-
-            <template #footer>
-              <div class="flex justify-between">
-                <UButton variant="ghost" @click="goToStep('details')">
-                  Back
-                </UButton>
-                <UButton :disabled="hasInvalidAddresses" variant="solid" @click="goToStep('review')">
-                  Next
-                </UButton>
-              </div>
-            </template>
-          </UCard>
-        </div>
-
-        <!-- Review -->
-        <div v-if="item.value === 'review'" class="w-full flex flex-col items-center justify-center space-y-8 pt-4">
-          <div class="max-w-1/2 flex flex-col justify-center items-center space-y-4 text-center">
-            <h3 class="font-semibold text-3xl">
-              Review and confirm
-            </h3>
-            <div class="text-secondary-100">
-              One last look at the selected parameters before the Multisig is deployed
-            </div>
+            <UFormField name="threshold">
+              <USlider
+                v-model="state.threshold"
+                :min="1"
+                :max="Math.max(1, validMemberCount)"
+                :default-value="1"
+                size="sm"
+                aria-label="Approvals needed"
+              />
+            </UFormField>
+            <p v-if="state.threshold === 1 && validMemberCount > 1" class="flex items-center gap-2 text-sm text-warning">
+              <UIcon name="i-lucide-triangle-alert" class="size-4 shrink-0" />
+              With 1 approval, any single member can move the funds.
+            </p>
           </div>
 
-          <UCard variant="subtle" class="w-full">
-            <template #header>
-              <h3 class="font-medium text-xl">
-                Review your Multisig
-              </h3>
-            </template>
+          <div class="flex justify-between">
+            <UButton
+              label="Back"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-arrow-left"
+              @click="goToStep('details')"
+            />
+            <UButton label="Next" trailing-icon="i-lucide-arrow-right" @click="goToStep('review')" />
+          </div>
+        </section>
 
-            <div class="space-y-4">
-              <!-- Squad Name -->
-              <div class="flex items-center gap-4">
-                <UAvatar
-                  class="bg-gray-900"
-                  size="lg"
-                  icon="i-lucide-users"
-                />
-                <span class="text-2xl">{{ values.name }}</span>
-              </div>
+        <!-- Review -->
+        <section v-if="item.value === 'review'" class="space-y-6">
+          <header class="space-y-2">
+            <h2 class="text-2xl font-semibold text-highlighted [font-stretch:112.5%]">
+              Check and create
+            </h2>
+            <p class="text-muted">
+              Your wallet will ask you to sign one transaction that creates the multisig on Sonic {{ network }}.
+            </p>
+          </header>
 
-              <!-- Key Stats -->
-              <div class="flex justify-center">
-                <div class="grid grid-cols-3 gap-4 w-fit">
-                  <UCard variant="soft" class="space-y-2 w-[200px]">
-                    <div class="flex items-center gap-2">
-                      <span class="text-3xl">{{ nonEmptyMembers }}</span>
-                      <UIcon name="i-lucide-users" class="text-xl" />
-                    </div>
-                    <div class="text-secondary-100">
-                      Members
-                    </div>
-                  </UCard>
-
-                  <UCard variant="soft" class="space-y-2 w-[200px]">
-                    <div class="flex items-center gap-2">
-                      <span class="text-3xl">{{ threshold }}/{{ nonEmptyMembers }}</span>
-                      <UIcon name="i-lucide-shield" class="text-xl" />
-                    </div>
-                    <div class="text-secondary-100">
-                      Threshold
-                    </div>
-                  </UCard>
-
-                  <UCard variant="soft" class="space-y-2 w-[200px]">
-                    <div class="flex items-center gap-2">
-                      <span class="text-3xl">~0.0530</span>
-                    </div>
-                    <div class="text-secondary-100 ">
-                      Deploy fee
-                    </div>
-                  </UCard>
-                </div>
-              </div>
-
-              <!-- Deploy Fee Info -->
-              <UAlert
-                class="bg-transparent w-sm"
-                color="neutral"
-                variant="soft"
-                :ui="{
-                  description: 'text-secondary-100 text-xs'
-                }"
-              >
-                <template #description>
-                  This amount consists of 0.05 SOL one-time platform fee, 0.001 SOL which will be deposited into your Multisig account and ~0.0020 SOL network rent needed for account deployment.
-                </template>
-              </UAlert>
+          <dl class="divide-y divide-default rounded-lg bg-default text-sm ring ring-default">
+            <div class="grid gap-1 px-5 py-4 sm:grid-cols-[10rem_1fr]">
+              <dt class="text-muted">
+                Name
+              </dt>
+              <dd class="font-medium text-highlighted">
+                {{ state.name }}
+                <span v-if="state.description" class="block font-normal text-muted">{{ state.description }}</span>
+              </dd>
             </div>
+            <div class="grid gap-2 px-5 py-4 sm:grid-cols-[10rem_1fr]">
+              <dt class="text-muted">
+                Members
+              </dt>
+              <dd>
+                <ul class="space-y-2">
+                  <li v-for="(member, index) in state.members" :key="index" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <AddressLabel
+                      v-if="isBase58Address(member.address.trim())"
+                      :address="member.address.trim()"
+                      format="full"
+                      :seal="18"
+                    />
+                    <span v-if="member.label" class="text-muted">{{ member.label }}</span>
+                    <UBadge
+                      v-if="member.address === walletAddress"
+                      label="You"
+                      color="primary"
+                      variant="subtle"
+                      size="sm"
+                    />
+                  </li>
+                </ul>
+              </dd>
+            </div>
+            <div class="grid gap-2 px-5 py-4 sm:grid-cols-[10rem_1fr]">
+              <dt class="text-muted">
+                Approvals
+              </dt>
+              <dd class="flex items-center gap-3">
+                <span class="figures font-medium text-highlighted">{{ state.threshold }} of {{ validMemberCount }}</span>
+                <QuorumMeter
+                  :approved="0"
+                  :threshold="state.threshold"
+                  :voters="Math.max(1, validMemberCount)"
+                  bare
+                />
+              </dd>
+            </div>
+            <div class="grid gap-1 px-5 py-4 sm:grid-cols-[10rem_1fr]">
+              <dt class="text-muted">
+                Cost
+              </dt>
+              <dd>
+                <span class="figures font-medium text-highlighted">About 0.053 SOL</span>
+                <span class="block text-muted">
+                  A one-time platform fee of 0.05 SOL, 0.001 SOL deposited in the multisig, and about 0.002 SOL of rent for its accounts.
+                </span>
+              </dd>
+            </div>
+          </dl>
 
-            <template #footer>
-              <div class="flex justify-between">
-                <UButton variant="ghost" @click="goToStep('members')">
-                  Back
-                </UButton>
-                <UButton type="submit" variant="solid" :loading="isLoading">
-                  Confirm
-                </UButton>
-              </div>
-            </template>
-          </UCard>
-        </div>
+          <div class="flex justify-between">
+            <UButton
+              label="Back"
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-arrow-left"
+              @click="goToStep('members')"
+            />
+            <UButton type="submit" label="Create multisig" :loading="isLoading" />
+          </div>
+        </section>
       </template>
     </UStepper>
-  </form>
+  </UForm>
 </template>

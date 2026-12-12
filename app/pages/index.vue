@@ -50,7 +50,6 @@ watch(network, (newNetwork) => {
     // console.log("Connection established to", connectionManager.getCurrentConnection().rpcEndpoint);
   }
 });
-
 </script>
 
 <template>

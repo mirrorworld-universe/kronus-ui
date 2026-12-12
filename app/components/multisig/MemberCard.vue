@@ -1,84 +1,60 @@
 <script setup lang="ts">
 import type { IMember } from "~/types/squads";
 
+// One member as a row: seal and address, who they are to you, and what Squads lets them do.
 const props = defineProps<{
   member: IMember;
+  /** The connected wallet is this member. */
+  you?: boolean;
+  /** This member is also the config authority (can change the multisig without a vote). */
+  configAuthority?: boolean;
 }>();
 
-const toast = useToast();
+const PERMISSIONS = [
+  { bit: 1, label: "Propose" },
+  { bit: 2, label: "Vote" },
+  { bit: 4, label: "Execute" },
+] as const;
 
-const copyToClipboard = async (text: string) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.add({
-      title: "Copied to clipboard!",
-      icon: "line-md:confirm-circle",
-      color: "success",
-    });
-  } catch (err) {
-    console.error("Failed to copy to clipboard:", err);
-  }
-};
-
-const truncatedPublicKey = computed(() => truncateMiddle(props.member.public_key));
-
-function handleClickRemoveMember(member: IMember) {
-  console.log("user clicked remove member", member);
-  toast.add({
-    description: "Remove member coming soon",
-    color: "info",
-  });
-}
-
-const { isMultisigMember, userCanPropose } = await useAuthorize();
-const userIsUnauthorized = computed(() => !isMultisigMember.value || !userCanPropose.value);
+const permissions = computed(() => PERMISSIONS.map(p => ({ ...p, granted: (props.member.mask & p.bit) !== 0 })));
 </script>
 
 <template>
-  <UCard variant="soft">
-    <div class="flex flex-col gap-4">
-      <div class="flex flex-shrink-0 justify-start items-start gap-2">
-        <UBadge
-          v-for="(role, i) in member.roles"
-          :key="`role-${member.public_key}-${role}-${i}`"
-          color="neutral"
-          variant="soft"
-          class="rounded-full"
-        >
-          {{ role }}
-        </UBadge>
-      </div>
-      <div class="flex gap-3 justify-start items-start">
-        <UAvatar icon="line-md:account-small" />
-        <div class="flex flex-col gap-1 items-center justify-start leading-none">
-          <div class="text-sm leading-none">
-            Member Name
-          </div>
-          <div class="flex justify-start items-center leading-none gap-1 text-xs">
-            <span>
-              {{ truncatedPublicKey }}
-            </span>
-            <UButton
-              class="text-(--ui-muted) hover:text-(--ui-text)"
-              icon="solar:copy-linear"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              @click="() => copyToClipboard(member.public_key)"
-            />
-          </div>
-        </div>
-
-        <UButton
-          class="ml-auto self-end"
-          icon="line-md:person-remove"
-          size="md"
-          color="neutral"
-          variant="soft"
-          :disabled="userIsUnauthorized"
-          @click="() => handleClickRemoveMember(member)"
-        />
-      </div>
+  <li class="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-5">
+    <div class="flex min-w-0 grow basis-64 items-center gap-3">
+      <AddressLabel
+        :address="member.public_key"
+        :seal="28"
+        copy
+        link
+      />
+      <UBadge
+        v-if="you"
+        color="primary"
+        variant="subtle"
+        size="sm"
+        label="You"
+      />
+      <UBadge
+        v-if="configAuthority"
+        color="warning"
+        variant="subtle"
+        size="sm"
+        icon="i-lucide-key-round"
+        label="Config authority"
+      />
     </div>
-  </UCard>
+    <ul class="flex items-center gap-4 text-xs" :aria-label="`Permissions of ${member.public_key}`">
+      <li
+        v-for="permission in permissions"
+        :key="permission.bit"
+        class="relative inline-flex items-center gap-1"
+        :class="permission.granted ? 'text-toned' : 'text-dimmed line-through'"
+      >
+        <UIcon :name="permission.granted ? 'i-lucide-check' : 'i-lucide-minus'" class="size-3.5" :class="permission.granted && 'text-primary'" />
+        {{ permission.label }}
+        <span v-if="!permission.granted" class="sr-only">(not allowed)</span>
+      </li>
+    </ul>
+  </li>
 </template>

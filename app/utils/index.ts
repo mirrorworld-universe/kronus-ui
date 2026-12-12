@@ -53,11 +53,25 @@ export const usdAmountFormatter = Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-export const tokenAmountFormatter = Intl.NumberFormat("en-US", {
-  currencySign: "standard",
-  // minimumFractionDigits: 2,
-  // minimumSignificantDigits: 3
-});
+// Balances, to 4 decimals like an account's total. More digits wouldn't be exact: a SOL balance
+// arrives from the RPC as a float.
+export const tokenAmountFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+
+/**
+ * A decimal amount as integer base units (lamports, token units), without floating-point error:
+ * 0.1 SOL is exactly 100000000n. Throws when the amount has more decimals than the token.
+ */
+export function toBaseUnits(amount: number | string, decimals: number): bigint {
+  const value = typeof amount === "number" ? amount : Number(amount);
+  if (!Number.isFinite(value) || value <= 0) throw new Error("Enter an amount above zero.");
+  // String(n) is the shortest exact decimal for n; very large or small numbers use exponent form.
+  let text = typeof amount === "string" ? amount.trim() : String(amount);
+  if (/e/i.test(text)) text = value.toFixed(Math.min(decimals, 100));
+  const [whole = "0", fraction = ""] = text.split(".");
+  if (!/^\d+$/.test(whole) || !/^\d*$/.test(fraction)) throw new Error("Enter a plain decimal amount.");
+  if (fraction.replace(/0+$/, "").length > decimals) throw new Error(`This token has ${decimals} decimal places; the amount has more.`);
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0").slice(0, decimals) || "0");
+}
 
 export function range(start: number, end: number): number[] {
   const result: number[] = [];

@@ -1,5 +1,6 @@
 import { useMultisig } from "./useMultisigs";
-import type { IMultisig, IMultisigMember, IVault } from "~/types/squads";
+import type { IMultisig, IVault } from "~/types/squads";
+import { kronusApi, toIMultisig, toIVaults } from "~/utils/backend";
 import { keys } from "~/utils/state.keys";
 
 export async function useGenesisVault() {
@@ -21,9 +22,9 @@ export async function useGenesisVault() {
       if (cachedValue) {
         return Promise.resolve(cachedValue);
       } else {
-        return $fetch(
-          `/api/multisigs/member/${walletAddress.value}?network=${network.value}`
-        );
+        return kronusApi
+          .multisigsByMember(network.value, walletAddress.value)
+          .then(list => list.map(toIMultisig));
       }
     }
   );
@@ -36,20 +37,17 @@ export async function useGenesisVault() {
   const firstMultisig = computed(() => multsigsByMember.value?.[0]);
   const genesisVault = computed(
     () =>
-      (route.params?.genesis_vault as unknown as string) ||
-      firstMultisig.value?.firstVault ||
-      ""
+      (route.params?.genesis_vault as unknown as string)
+      || firstMultisig.value?.firstVault
+      || ""
   );
 
+  // The list is undefined until it loads, and again after Nuxt drops it on leaving the page.
   const currentMultisigAddress = computed(
     () =>
-      multsigsByMember.value!.find(
+      multsigsByMember.value?.find(
         (ms: IMultisig) => ms.firstVault === genesisVault.value
       )?.publicKey || ""
-  );
-
-  watchEffect(() =>
-    console.log("currentMultisigAddress", currentMultisigAddress.value)
   );
 
   await useMultisig(currentMultisigAddress);
@@ -69,9 +67,9 @@ export async function useGenesisVault() {
       if (cachedValue) {
         return Promise.resolve(cachedValue);
       } else {
-        return $fetch(
-          `/api/vaults/${currentMultisigAddress.value}?network=${network.value}`
-        );
+        return kronusApi
+          .multisig(network.value, currentMultisigAddress.value)
+          .then(toIVaults);
       }
     }
   );

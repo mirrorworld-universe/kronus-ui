@@ -1,68 +1,46 @@
 <script setup lang="ts">
 import { useWalletConnection } from "~/composables/useWalletConnection";
 
-const { isModalOpen, closeModal, openModal, availableWallets, connectWallet } = useWalletConnection();
+// The one wallet picker. Each wallet is a real button, so it works from the keyboard; installed
+// wallets come first.
+const { isModalOpen, openModal, availableWallets, connectWallet } = useWalletConnection();
 
-emitter.on("connect-wallet:open", openModal);
+const open = () => openModal();
+onMounted(() => emitter.on("connect-wallet:open", open));
+onBeforeUnmount(() => emitter.off("connect-wallet:open", open));
+
+const wallets = computed(() => [...availableWallets.value].sort((a, b) => Number(b.detected) - Number(a.detected)));
 </script>
 
 <template>
   <UModal
     v-model:open="isModalOpen"
-    description="Connect your wallet to get started with Kronus"
+    title="Connect a wallet"
+    description="Kronus uses your wallet's address to find your multisigs. Your wallet asks before every signature: votes, proposals, executions and account names."
+    :ui="{ content: 'max-w-md' }"
   >
-    <template #content>
-      <div class="p-6">
-        <div class="flex items-center justify-between mb-6">
-          <h2 class="text-xl font-semibold">
-            Connect Wallet
-          </h2>
-          <UButton
-            color="primary"
-            variant="ghost"
-            icon="i-heroicons-x-mark"
-            @click="closeModal"
-          />
-        </div>
-
-        <div class="space-y-3">
-          <div
-            v-for="wallet in availableWallets"
-            :key="wallet.name"
-            class="cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors px-4 py-3 rounded-md"
+    <template #body>
+      <ul class="space-y-2">
+        <li v-for="wallet in wallets" :key="wallet.name">
+          <button
+            type="button"
+            class="flex w-full items-center gap-3 rounded-lg bg-default px-3 py-2.5 text-start ring ring-default transition-colors hover:bg-elevated/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             @click="connectWallet(wallet.name)"
           >
-            <div class="flex items-center justify-between gap-8">
-              <div class="flex items-center space-x-3">
-                <img
-                  v-if="wallet.icon"
-                  :src="wallet.icon"
-                  :alt="wallet.name"
-                  class="w-8 h-8"
-                >
-                <span class="font-medium">{{ wallet.name }}</span>
-              </div>
-              <span
-                class="text-sm"
-                :class="wallet.detected ? 'text-green-600' : 'text-gray-500'"
-              >
-                {{ wallet.detected ? 'Detected' : 'Not detected' }}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div class="mt-6">
-          <UButton
-            color="neutral"
-            variant="outline"
-            block
-            @click="closeModal"
-          >
-            Cancel
-          </UButton>
-        </div>
-      </div>
+            <img
+              v-if="wallet.icon"
+              :src="wallet.icon"
+              alt=""
+              class="size-7 rounded-md"
+            >
+            <span v-else class="size-7 rounded-md bg-elevated" />
+            <span class="flex-1 font-medium text-highlighted">{{ wallet.name }}</span>
+            <span class="text-xs" :class="wallet.detected ? 'text-primary' : 'text-dimmed'">
+              {{ wallet.detected ? "Installed" : "Not installed" }}
+            </span>
+          </button>
+        </li>
+      </ul>
     </template>
   </UModal>
 </template>

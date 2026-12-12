@@ -2,7 +2,7 @@
 import { useWallet } from "solana-wallets-vue";
 import WalletConnectButton from "~/components/WalletConnectButton.vue";
 import VaultsTable from "~/components/multisig/VaultsTable.vue";
-import type { IMultisig, IVault } from "~/types/squads";
+import type { IMultisig } from "~/types/squads";
 
 defineRouteRules({
   ssr: false
@@ -17,16 +17,8 @@ const { network } = useConnection();
 const MULTISIG_QUERY_KEY = computed(() => keys.multisig(genesisVault.value, network.value));
 const { data: multisig } = await useNuxtData<IMultisig>(MULTISIG_QUERY_KEY.value);
 
+// The vaults table loads every account's balances itself.
 const multisigAddress = computed(() => multisig.value!.id);
-const VAULTS_QUERY_KEY = computed(() => keys.vaults(multisigAddress.value, network.value));
-
-const { data: vaults } = useNuxtData<IVault[]>(VAULTS_QUERY_KEY.value);
-
-watchEffect(() => {
-  (vaults.value || []).forEach((vault) => {
-    useAsyncData(keys.tokenBalances(vault.publicKey, network.value), () => $fetch(`/api/balances/${vault.publicKey}`));
-  });
-});
 </script>
 
 <template>
@@ -44,7 +36,9 @@ watchEffect(() => {
     </template>
 
     <template #body>
-      <VaultsTable v-if="wallet?.connected.value" :multisig-address="multisigAddress" />
+      <div class="mx-auto w-full max-w-6xl">
+        <VaultsTable v-if="wallet?.connected.value" :multisig-address="multisigAddress" />
+      </div>
     </template>
   </UDashboardPanel>
 </template>

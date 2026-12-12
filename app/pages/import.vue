@@ -4,6 +4,7 @@ import type { StepperItem } from "@nuxt/ui";
 import * as multisig from "@sqds/multisig";
 import WalletConnectButton from "~/components/WalletConnectButton.vue";
 import { useConnection } from "~/composables/useConnection";
+import { apiErrorMessage, kronusApi, kronusLabels } from "~/utils/backend";
 import { NETWORK_OPTIONS } from "~/utils/constants";
 
 const { Multisig } = multisig.accounts;
@@ -35,30 +36,17 @@ const isLoading = ref(false);
 
 const toast = useToast();
 
-const items = ref<StepperItem[]>([
-  {
-    // title: "Address",
-    description: "Searching the network for your Multisig.",
-    icon: "line-md:search"
-  },
-  {
-    // title: "Shipping",
-    description: "Querying for funded vaults. Max (10)",
-    icon: "ph:vault-bold"
-  },
-  {
-    // title: "Checkout",
-    description: "Indexing accounts",
-    icon: "oui:index-edit"
-  },
-  {
-    // title: "Checkout",
-    description: "Finished!",
-    icon: "line-md:check-all"
-  }
-]);
+const items: StepperItem[] = [
+  { description: "Find the multisig on chain", icon: "i-lucide-search" },
+  { description: "Look for its funded accounts (up to 10)", icon: "i-lucide-vault" },
+  { description: "Add its accounts to Kronus", icon: "i-lucide-list-plus" },
+  { description: "Done", icon: "i-lucide-check-check" },
+];
 
-const stepper = useTemplateRef("stepper");
+// The step in progress, -1 before an import starts (the steps before it show as done), and why the
+// last attempt stopped. Each attempt starts again from the first step.
+const step = ref(-1);
+const failure = ref<string | null>(null);
 
 const multisigAddress = ref("");
 const multisigName = ref("");
@@ -80,6 +68,8 @@ watch(network, (newNetwork) => {
 const isDone = computed(() => !!importedMultisigData.value && !isLoading.value);
 
 function reset() {
+  step.value = -1;
+  failure.value = null;
   importedMultisigData.value = undefined;
   multisigAddress.value = "";
   multisigName.value = "";
@@ -87,120 +77,71 @@ function reset() {
 }
 
 function finish() {
-  router.push(`/squads/${importedMultisigData.value.created_multisig.first_vault}/home?network=${network.value}`);
+  router.push(`/squads/${importedMultisigData.value.firstVault}/home?network=${network.value}`);
   reset();
 }
 
 async function importMultisig() {
+  failure.value = null;
+  step.value = 0;
   try {
     isLoading.value = true;
 
-    if (multisigAddress.value.trim() === "") throw new Error("Multisig Address is empty");
-    if (multisigName.value.trim() === "") throw new Error("Multisig name is empty");
+    const address = multisigAddress.value.trim();
+    if (address === "") throw new Error("Enter the multisig's address.");
 
     const connection = connectionManager.getCurrentConnection();
     let multisigAccount;
     try {
       multisigAccount = await Multisig.fromAccountAddress(
         connection,
-        new PublicKey(multisigAddress.value)
+        new PublicKey(address)
       );
     } catch (error) {
       console.error("Failed to fetch multisig account:", error, `on ${network.value}`);
-      throw new Error(`Unable to find Multisig account at ${multisigAddress.value} on ${network.value}. Please verify the multisig address is correct.`);
+      throw new Error(`No multisig found at ${address} on Sonic ${network.value}. Check the address and the network.`, { cause: error });
     }
 
-    if (!multisigAccount) throw new Error("Multisig account not found. Please ensure that the address is a Multisig PDA");
+    if (!multisigAccount) throw new Error("No multisig found at that address. Use the multisig's own address, not one of its accounts.");
 
-    stepper.value?.next();
+    const account = multisigAccount.pretty();
 
-    const multisig = multisigAccount.pretty();
+    if (!walletAddress.value) throw new Error("Connect a member's wallet first.");
 
-    if (!walletAddress.value) throw new Error("Wallet not connected.");
+    // Only a member can import it.
+    const isMember = account.members.map(keys => keys.key.toBase58()).includes(walletAddress.value);
 
-    // Ensure that member is connection
-    const isMember = multisig.members.map(keys => keys.key.toBase58()).includes(walletAddress.value);
+    if (!isMember) throw new Error(`The connected wallet isn't a member of multisig ${address}. Connect a member wallet to import it.`);
 
-    if (!isMember) throw new Error(`This wallet is not a member of squad ${multisigAddress.value}`);
+    const multisigPda = new PublicKey(address);
 
-    // Query funded vaults.
-    const foundVaults = await listMultisigVaults(
-      new PublicKey(multisigAddress.value)
-    );
+    // The backend indexes every multisig on chain. Have it re-read this one now (it also picks up
+    // vaults 1-10 that hold SOL but haven't been used in a transaction yet).
+    step.value = 1;
+    await kronusApi.refresh(network.value, multisigPda.toBase58());
+    const imported = await kronusApi.multisig(network.value, multisigPda.toBase58());
 
-    const foundVaultsPromises = foundVaults.map(async (vault) => {
-      const balance = await connection.getBalance(vault.vaultAccount);
-      return {
-        vault,
-        vaultIndex: vault.vaultIndex,
-        balance
-      };
-    });
-
-    const multisigPda = new PublicKey(multisigAddress.value);
-
-    const foundVaultsWithBalances = await Promise.all(foundVaultsPromises);
-    console.log("foundVaultsWithBalances", foundVaultsWithBalances);
-
-    const fundedVaults = (foundVaultsWithBalances).filter((vault, index) => (index === 0) || (vault.balance > 0));
-
-    const fundedVaultsPayload = fundedVaults.map((v, i) => ({
-      multisig_id: multisigPda.toBase58(),
-      vault_index: v.vaultIndex,
-      public_key: v.vault.vaultAccount.toBase58(),
-      name: `Vault Account ${i}`
-    }));
-
-    // Store multisig and vaults.
-
-    stepper.value?.next();
-
-    const importedMultisig = await $fetch(`/api/import?network=${network.value}`, {
-      method: "POST",
-      body: {
-        address: multisigPda.toBase58(),
-        creator_address: multisig.members[0]!.key.toBase58(),
-        create_key: multisig.createKey,
-        first_vault: fundedVaultsPayload[0]?.public_key,
-        name: multisigName.value,
-        description: `Imported Multisig - ${Date.now()}`,
-        created_at: Math.floor(Date.now() / 1000),
-        members: multisig.members.map(m => ({
-          address: m.key.toBase58(),
-          permissions: m.permissions
-        })),
-        threshold: multisig.threshold,
-        vaults: fundedVaultsPayload
+    // The name is an off-chain label: the wallet signs a plain message (not a transaction).
+    step.value = 2;
+    if (multisigName.value.trim()) {
+      try {
+        await kronusLabels.setProfile(network.value, imported.address, multisigName.value.trim(), imported.description);
+      } catch (error) {
+        toast.add({ title: "Imported; the name wasn't saved", description: apiErrorMessage(error), color: "warning" });
       }
-    });
+    }
 
-    stepper.value?.next();
-    console.log("Imported Multisig Successfully", importedMultisig);
+    step.value = 3;
+    const firstVaultPublicKey = imported.vaults.find(v => v.index === 0)?.address
+      ?? multisig.getVaultPda({ index: 0, multisigPda, programId: SQUADS_V4_PROGRAM_ID })[0].toBase58();
+    console.log("Imported Multisig Successfully", imported.address);
 
-    const firstVaultPublicKey = fundedVaultsPayload[0]!.public_key;
+    toast.add({ title: "Multisig imported", color: "success", icon: "i-lucide-check" });
 
-    toast.add({
-      description: `Successfully imported your multisig!`,
-      actions: [{
-        icon: "i-lucide-eye",
-        label: "Go to vault",
-        color: "success",
-        variant: "outline",
-        onClick: (e) => {
-          e?.stopPropagation();
-          navigator.clipboard.writeText(multisigPda.toBase58());
-          router.push(`/squads/${firstVaultPublicKey}/treasury?network=${network.value}`);
-        }
-      }]
-    });
-
-    importedMultisigData.value = importedMultisig;
+    importedMultisigData.value = { ...imported, firstVault: firstVaultPublicKey };
   } catch (error: any) {
-    console.error("Failed to store multisig data:", error);
-    toast.add({
-      description: error.message,
-      color: "error"
-    });
+    console.error("Failed to import the multisig:", error);
+    failure.value = error?.message ?? String(error);
   } finally {
     isLoading.value = false;
   }
@@ -210,7 +151,7 @@ async function importMultisig() {
 <template>
   <UDashboardPanel id="import">
     <template #header>
-      <UDashboardNavbar title="Import A Multisig" :ui="{ right: 'gap-3' }">
+      <UDashboardNavbar title="Import a multisig" :ui="{ right: 'gap-3' }">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -222,74 +163,90 @@ async function importMultisig() {
     </template>
 
     <template #body>
-      <div class="flex flex-col gap-8 h-full px-4 pt-8 pb-16 justify-start items-center sm:gap-12">
-        <UCard class="min-w-lg">
-          <template #header>
-            <h3 class="font-semibold text-lg">
-              Import Your Multisig to Kronus
-            </h3>
-          </template>
+      <div class="mx-auto w-full max-w-xl space-y-6 pt-2 pb-16">
+        <header class="space-y-2">
+          <h1 class="text-2xl font-semibold text-highlighted [font-stretch:112.5%]">
+            Import a multisig
+          </h1>
+          <p class="text-muted">
+            Add a Squads multisig that already exists on chain. Your connected wallet must be one of its members. Nothing is signed unless you give it a name.
+          </p>
+        </header>
 
-          <div class="flex flex-col gap-4 items-start justify-start min-w-sm w-full">
-            <UFormField class="w-full" label="Multisig Address" required>
+        <div class="space-y-5 rounded-lg bg-default p-5 ring ring-default">
+          <UFormField label="Multisig address" required>
+            <div class="flex items-center gap-3">
+              <span class="flex size-8 shrink-0 items-center justify-center">
+                <KeySeal v-if="isBase58Address(multisigAddress.trim())" :address="multisigAddress.trim()" :size="30" />
+                <span v-else class="size-7 rounded-full border border-dashed border-accented" />
+              </span>
               <UInput
                 v-model="multisigAddress"
                 class="w-full"
                 size="lg"
-                placeholder="Enter your multisig public key"
+                placeholder="Paste its address"
+                :ui="{ base: 'key-text' }"
               />
-            </UFormField>
-            <UFormField class="w-full" label="Network" required>
-              <USelect
-                v-model="network"
-                :items="networkOptions.map(option => option.value)"
-                placeholder="Select network"
-                class="w-full"
-              />
-            </UFormField>
-            <UFormField class="w-full" label="Name" required>
-              <UInput
-                v-model="multisigName"
-                class="w-full"
-                size="lg"
-                placeholder="Enter a name for your multisig"
-              />
-            </UFormField>
-
-            <UButton :disabled="isDone" :loading="isLoading" @click="importMultisig">
-              Import Multisig
-            </UButton>
-          </div>
-
-          <template #footer>
-            <div class="flex flex-col gap-4 items-start justify-start min-w-sm w-full">
-              <UStepper
-                ref="stepper"
-                :default-value="-1"
-                linear
-                size="sm"
-                orientation="vertical"
-                :items="items"
-                class="w-full"
-              />
-
-              <div class="flex justify-end items-center gap-3 w-full">
-                <UButton
-                  color="neutral"
-                  variant="ghost"
-                  :disabled="!isLoading"
-                  :loading="isLoading"
-                  @click="reset"
-                >
-                  Retry
-                </UButton>
-                <UButton color="neutral" :disabled="!importedMultisigData" @click="finish">
-                  Finish
-                </UButton>
-              </div>
             </div>
-          </template>
-        </UCard>
+          </UFormField>
+          <UFormField label="Network" required>
+            <USelect
+              v-model="network"
+              :items="networkOptions.map(option => ({ label: `Sonic ${option.value}`, value: option.value }))"
+              value-key="value"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField label="Name" hint="Optional: your wallet signs a message to set it">
+            <UInput
+              v-model="multisigName"
+              class="w-full"
+              placeholder="A name the members will see"
+            />
+          </UFormField>
+
+          <div class="flex justify-end">
+            <UButton
+              label="Import multisig"
+              :disabled="isDone"
+              :loading="isLoading"
+              @click="importMultisig"
+            />
+          </div>
+        </div>
+
+        <div v-if="step >= 0" class="space-y-4 rounded-lg bg-default p-5 ring ring-default">
+          <UStepper
+            v-model="step"
+            disabled
+            linear
+            size="sm"
+            orientation="vertical"
+            :items="items"
+            class="w-full"
+          />
+
+          <UAlert
+            v-if="failure"
+            color="error"
+            variant="subtle"
+            icon="i-lucide-circle-alert"
+            title="The import stopped"
+            :description="failure"
+          />
+
+          <div v-if="failure || isDone" class="flex items-center justify-end gap-2">
+            <UButton
+              v-if="failure"
+              label="Try again"
+              color="neutral"
+              variant="outline"
+              :loading="isLoading"
+              @click="importMultisig"
+            />
+            <UButton v-if="isDone" label="Open the multisig" @click="finish" />
+          </div>
+        </div>
       </div>
     </template>
   </UDashboardPanel>

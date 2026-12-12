@@ -23,5 +23,9 @@ logs
 .env.*
 !.env.example
 
+# The Supabase CLI's local state from the old setup, with the old project's connection details
+supabase/.temp/
+supabase/.branches/
+
 # VSC
 .history

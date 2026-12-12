@@ -26,22 +26,30 @@ const { page, goToPage: to, totalTransactions, parsedTransactions, multisigAddre
       </template>
 
       <template #body>
-        <TransactionsTable :multisig-pda="multisigAddress" :transactions="parsedTransactions" :transactions-query-key="TRANSACTIONS_PAGE_QUERY_KEY" />
-        <UPagination
-          :default-page="1"
-          :page="page"
-          :items-per-page="TRANSACTIONS_PER_PAGE"
-          :total="totalTransactions"
-          :to="to"
-          :sibling-count="2"
-        />
+        <div class="mx-auto w-full max-w-6xl space-y-6">
+          <TransactionsTable :multisig-pda="multisigAddress" :transactions="parsedTransactions" :transactions-query-key="TRANSACTIONS_PAGE_QUERY_KEY" />
+          <UPagination
+            v-if="totalTransactions > TRANSACTIONS_PER_PAGE"
+            :default-page="1"
+            :page="page"
+            :items-per-page="TRANSACTIONS_PER_PAGE"
+            :total="totalTransactions"
+            :to="to"
+            :sibling-count="2"
+            color="neutral"
+            variant="ghost"
+            active-color="neutral"
+            active-variant="outline"
+            class="figures"
+          />
+        </div>
       </template>
     </UDashboardPanel>
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5 w-full">
-        <UIcon name="svg-spinners:bars-rotate-fade" class="size-5" />
-        <div class="text-xs">
-          Loading Transactions ...
+        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin" />
+        <div class="text-xs text-muted">
+          Loading transactions…
         </div>
       </div>
     </template>
