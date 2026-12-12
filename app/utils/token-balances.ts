@@ -12,6 +12,7 @@ import {
 } from "@solana/spl-token";
 
 import { connectionManager } from "@/utils/connection.manager";
+import { getSonicTokenPrices } from "@/utils/token-prices";
 
 export const METADATA_CACHE: Record<string, {
   uri: string;
@@ -172,19 +173,12 @@ function decodeMetadata(buffer: Buffer): TokenMetadata {
 }
 
 export type TokenPrices = Record<string, string>;
-/** Prices are a nice-to-have: when the price service is down, balances still load (price 0). */
+/**
+ * USD prices by mint. Prices are a nice-to-have: a token without one still loads and is shown as
+ * unpriced. Which tokens get a price, and from where: token-prices.ts.
+ */
 export async function getTokenPrices(mints: string[]): Promise<TokenPrices> {
-  try {
-    const response = await $fetch<{
-      data: TokenPrices;
-      id: string;
-      success?: boolean;
-    }>(`https://api.sega.so/api/mint/price?mints=${mints.join(",")}`, { timeout: 8_000 });
-    return response.data ?? {};
-  } catch (error) {
-    console.warn("Token prices unavailable", error);
-    return {};
-  }
+  return getSonicTokenPrices(mints);
 }
 
 // Function to fetch on-chain metadata for a token mint
@@ -439,9 +433,9 @@ export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const solAmountFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
 /**
- * A short label for what some balances are worth. Prices come from an outside service that can be
- * down (api.sega.so stopped resolving in December 2026). A token without a price is worth an
- * unknown amount, not $0, so it is named instead of being counted as zero.
+ * A short label for what some balances are worth. Only some tokens have a price (token-prices.ts), and
+ * the services behind them can be down. A token without a price is worth an unknown amount, not $0, so
+ * it is named instead of being counted as zero; unpriced SOL is named with its amount.
  * - `usd`: the value of the priced tokens, or null when none has a price.
  * - `complete`: every token held has a price, so `usd` is the whole value.
  * - `label`: one line for tables; `headline` and `detail` split it for larger tiles.
@@ -459,7 +453,15 @@ export function describeValue(tokens: FormattedTokenBalanceWithPrice[]): {
 
   if (held.length === 0) return result(0, true, "Empty", null);
   if (unpriced === 0) return result(usd, true, usdAmountFormatter.format(usd), null);
-  if (priced.length > 0) return result(usd, false, usdAmountFormatter.format(usd), `+ ${count(unpriced, "unpriced token")}`);
+  if (priced.length > 0) {
+    const unpricedSol = held.filter(t => t.mint === SOL_MINT && !t.priced).reduce((sum, t) => sum + t.uiAmount, 0);
+    const unpricedOthers = new Set(held.filter(t => t.mint !== SOL_MINT && !t.priced).map(t => t.mint)).size;
+    const rest = [
+      unpricedSol > 0 ? `${solAmountFormatter.format(unpricedSol)} SOL` : null,
+      unpricedOthers > 0 ? count(unpricedOthers, "unpriced token") : null,
+    ].filter(Boolean);
+    return result(usd, false, usdAmountFormatter.format(usd), `+ ${rest.join(" + ")}`);
+  }
 
   const sol = held.filter(t => t.mint === SOL_MINT).reduce((sum, t) => sum + t.uiAmount, 0);
   const others = new Set(held.filter(t => t.mint !== SOL_MINT).map(t => t.mint)).size;
