@@ -28,7 +28,9 @@ Run kronus-backend's API next to it (its README has the steps). The app calls
 `http://localhost:4000` unless `NUXT_PUBLIC_API_BASE` says otherwise ([.env.example](.env.example)).
 
 Without a wallet extension, open any page with `?watch=<address>` to see the app as that wallet
-would. The watch-only wallet exists only in development builds and can't sign anything.
+would. The watch-only wallet exists only in development builds and can't sign anything. Add
+`&watchDelay=1500` to have it connect 1.5 seconds after the page loads, the way an extension wallet
+reconnects.
 
 ```bash
 bun run lint

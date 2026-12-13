@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { useWallet } from "solana-wallets-vue";
-import CreateMultisig from "~/components/home/CreateMultisig.vue";
 import WalletConnectButton from "~/components/WalletConnectButton.vue";
-import { useRefresh } from "~/composables/queries/useRefresh";
-import type { IMultisig } from "~/types/squads";
-
-const wallet = useWallet();
+import { kronusApi, toIMultisig } from "~/utils/backend";
+import { browserStorage, homeDestination, readLastVault } from "~/utils/home-route";
 
 defineRouteRules({
   ssr: false
 });
 
-const { walletAddress } = useWalletConnection();
+const { walletAddress, connected } = useWalletConnection();
 
 const { network, setNetwork } = useConnection();
 
@@ -19,27 +15,38 @@ const router = useRouter();
 const route = useRoute();
 
 if (!route.query.network) {
-  router.push(`/?network=mainnet`);
+  router.replace(`/?network=mainnet`);
 }
 
-const MULTISIGS_BY_MEMBER_QUERY_KEY = computed(() => keys.multisigsByMember(walletAddress.value!, network.value));
+// A remembered wallet reconnects a moment after the page loads, so this page waits for the connected
+// wallet's own list of multisigs before it picks where to go. Picking earlier, from a list loaded
+// before the wallet connected, sent members to the create page.
+const loadFailed = ref(false);
+let attempt = 0;
 
-const { data: multisigs } = await useNuxtData<IMultisig[]>(MULTISIGS_BY_MEMBER_QUERY_KEY.value);
-const { refresh } = useRefresh(MULTISIGS_BY_MEMBER_QUERY_KEY);
-
-watchOnce(multisigs, (newValue) => {
-  if (newValue && newValue.length > 0) {
-    const defaultVault = newValue[0]?.firstVault;
-    if (defaultVault) {
-      refresh();
-      router.push(`/squads/${defaultVault}/home?network=${network.value}`);
-    }
-  } else {
-    router.push(`/create?network=${network.value}`);
+async function openHome() {
+  const current = ++attempt;
+  loadFailed.value = false;
+  const address = walletAddress.value;
+  const net = network.value;
+  if (!connected.value || !address) return;
+  try {
+    const multisigs = (await kronusApi.multisigsByMember(net, address)).map(toIMultisig);
+    if (current !== attempt) return; // the wallet or the network changed meanwhile
+    // Replace, not push: Back shouldn't land here only to be sent forward again.
+    await router.replace(homeDestination(multisigs, net, readLastVault(browserStorage(), net, address)));
+  } catch (error) {
+    if (current !== attempt) return;
+    console.error("Couldn't load this wallet's multisigs", error);
+    loadFailed.value = true;
   }
-}, {
-  immediate: true
-});
+}
+
+// One load per connected wallet and network (the connected flag and the address can change in separate steps).
+const homeKey = computed(() => (connected.value && walletAddress.value ? `${walletAddress.value}:${network.value}` : ""));
+watch(homeKey, openHome, { immediate: true });
+// Leaving the page before the list arrives cancels the redirect.
+onBeforeUnmount(() => attempt++);
 
 // Watch for network changes and update the connection manager
 watch(network, (newNetwork) => {
@@ -67,10 +74,23 @@ watch(network, (newNetwork) => {
     </template>
 
     <template #body>
-      <CreateMultisig v-if="wallet.connected.value" @created="refresh" />
-      <UCard v-else>
-        Please connect your wallet to continue.
+      <!-- The layout shows this page only to a connected wallet; until then it shows the connect screen. -->
+      <UCard v-if="loadFailed">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p>Kronus couldn't load this wallet's multisigs.</p>
+          <UButton
+            label="Try again"
+            icon="i-lucide-refresh-cw"
+            color="neutral"
+            variant="outline"
+            @click="openHome"
+          />
+        </div>
       </UCard>
+      <p v-else class="flex items-center gap-2 text-sm text-muted" role="status">
+        <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" />
+        Loading your multisigs…
+      </p>
     </template>
   </UDashboardPanel>
 </template>

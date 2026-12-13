@@ -7,6 +7,7 @@ import { usePendingTransactions } from "~/composables/queries/usePendingTransact
 import type { IMultisig, IVault } from "~/types/squads";
 import { useConnection } from "~/composables/useConnection";
 import { NETWORK_OPTIONS } from "~/utils/constants";
+import { browserStorage, rememberLastVault } from "~/utils/home-route";
 
 const route = useRoute();
 const router = useRouter();
@@ -19,14 +20,19 @@ const { network, setNetwork } = useConnection();
 const networkItems = NETWORK_OPTIONS.map(option => ({ label: `Sonic ${option.value}`, value: option.value }));
 const isTestnet = computed(() => network.value === "testnet");
 
-// use mainnet if no network is provided and force URL to update
+// use mainnet if no network is provided and force URL to update (replace, so Back doesn't return to the bare URL)
 if (!route.query.network) {
-  router.push(`${route.path}?network=mainnet`);
+  router.replace(`${route.path}?network=mainnet`);
 }
 
 if (route.query.network && route.query.network !== network.value) {
   setNetwork(route.query.network as Network);
 }
+
+// Remember which multisig this wallet has open, so the home page opens it again next time.
+watch([() => route.params.genesis_vault, walletAddress, network], ([vault, address, net]) => {
+  if (typeof vault === "string" && vault && address) rememberLastVault(browserStorage(), net, address, vault);
+}, { immediate: true });
 
 const { genesisVault, treasuryAccounts: treasuryAccountsFallback } = await useGenesisVault();
 const MULTISIG_QUERY_KEY = computed(() => keys.multisig(genesisVault.value, network.value));
