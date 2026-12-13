@@ -11,7 +11,7 @@ class ConnectionManager {
 
   constructor(network: Network = "mainnet") {
     this.network = network;
-    const networkOption = NETWORK_OPTIONS.find((n) => n.value === network);
+    const networkOption = NETWORK_OPTIONS.find(n => n.value === network);
     if (!networkOption) {
       throw new Error(`Network '${network}' is not supported`);
     }
@@ -51,7 +51,7 @@ class ConnectionManager {
 
     this.checkInterval = setInterval(async () => {
       await Promise.all(
-        this.transports.map((endpoint) => this.checkEndpointHealth(endpoint))
+        this.transports.map(endpoint => this.checkEndpointHealth(endpoint))
       );
 
       // Find endpoint with lowest latency
@@ -84,7 +84,7 @@ class ConnectionManager {
 
   public setNetwork(network: Network) {
     if (network === this.network) return;
-    const networkOption = NETWORK_OPTIONS.find((n) => n.value === network);
+    const networkOption = NETWORK_OPTIONS.find(n => n.value === network);
     if (!networkOption) {
       throw new Error(`Network '${network}' is not supported`);
     }

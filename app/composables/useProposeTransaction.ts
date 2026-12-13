@@ -2,12 +2,12 @@ import {
   PublicKey,
   Transaction,
   TransactionMessage,
-  VersionedTransaction,
 } from "@solana/web3.js";
 import * as multisig from "@sqds/multisig";
 import type { z } from "zod";
 import { h } from "vue";
-import type { createTransactionSchema } from "~~/server/validations/schemas";
+import { kronusApi } from "~/utils/backend";
+import type { createTransactionSchema } from "~/utils/schemas";
 import { UIcon } from "#components";
 
 export type CreateTransactionMetadata = z.infer<
@@ -50,9 +50,8 @@ export async function createSquadsVaultTransaction(
                 },
                 [
                   h(UIcon, {
-                    name: isLastToast
-                      ? "svg-spinners:bars-rotate-fade"
-                      : "material-symbols:check-rounded",
+                    name: isLastToast ? "i-lucide-loader-circle" : "i-lucide-check",
+                    class: isLastToast ? "animate-spin" : undefined,
                     color: isLastToast ? "neutral" : "success",
                   }),
                   h("span", { class: "text-sm" }, text),
@@ -79,7 +78,7 @@ export async function createSquadsVaultTransaction(
                 "div",
                 { class: "flex gap-2 items-center justify-start" },
                 [
-                  h(UIcon, { name: "material-symbols:check-rounded" }),
+                  h(UIcon, { name: "i-lucide-check" }),
                   h("span", { class: "text-sm" }, text),
                 ]
               );
@@ -94,7 +93,7 @@ export async function createSquadsVaultTransaction(
           variant: "soft",
           onClick: (e) => {
             e?.stopPropagation();
-            window.open(`https://explorer.sonic.game/tx/${signature}`);
+            window.open(explorerUrl("tx", signature));
           },
         },
       ],
@@ -128,7 +127,8 @@ export async function createSquadsVaultTransaction(
     throw new Error(
       `Unable to find Multisig account at ${multisigPda.toBase58()} on ${
         network.value
-      }`
+      }`,
+      { cause: error }
     );
   }
 
@@ -153,28 +153,21 @@ export async function createSquadsVaultTransaction(
         },
         [
           h("div", { class: "flex gap-2 items-center justify-start" }, [
-            h(UIcon, { name: "svg-spinners:bars-rotate-fade" }),
+            h(UIcon, { name: "i-lucide-loader-circle", class: "animate-spin" }),
             h("span", { class: "text-sm" }, "Proposing Transaction"),
           ]),
         ]
       ),
   });
 
+  // The vault, not the proposer, is the inner message's fee payer. The fee payer is always listed
+  // as a signer, and every signer but the vault has to sign the execute transaction too: with the
+  // proposer here, only the proposer could ever execute the transaction (see utils/signers).
   const transactionMessage = new TransactionMessage({
-    payerKey: creator,
+    payerKey,
     recentBlockhash: (await connection.getLatestBlockhash()).blockhash,
     instructions: tx.instructions,
   });
-
-  const __tx = new VersionedTransaction(
-    transactionMessage.compileToV0Message()
-  );
-  const serializedTransaction = __tx.serialize();
-  const base64Transaction = Buffer.from(serializedTransaction).toString(
-    "base64"
-  );
-
-  console.log("Base64 Transaction:", base64Transaction);
 
   const vaultTransactionCreateIx = multisig.instructions.vaultTransactionCreate(
     {
@@ -203,8 +196,8 @@ export async function createSquadsVaultTransaction(
     programId: SQUADS_V4_PROGRAM_ID,
   });
 
-  const approveTransactionProposalInstruction =
-    multisig.instructions.proposalApprove({
+  const approveTransactionProposalInstruction
+    = multisig.instructions.proposalApprove({
       multisigPda: multisigPda,
       transactionIndex: BigInt(newTransactionIndex),
       member: creator,
@@ -250,27 +243,13 @@ export async function createSquadsVaultTransaction(
 
   console.log("signature", signature);
 
-  // Store multisig data in D1
-  try {
-    const transaction = await $fetch(
-      `/api/vaults/${multisigAddress}/transactions?network=${network.value}`,
-      {
-        method: "POST",
-        body: {
-          vault_index: vaultIndex,
-          transaction_pda: transactionPda.toBase58(),
-          vault_account: vaultPda.toBase58(),
-          metadata,
-        },
-      }
-    );
+  // Nothing to store off chain: the description is the transaction's on-chain memo, and the type,
+  // amount and mint are read from its message. Ask the backend to index it now, not on its next pass.
+  await kronusApi.refresh(network.value, multisigAddress, [Number(newTransactionIndex)]);
 
-    return {
-      signature,
-      transaction,
-    };
-  } catch (error) {
-    console.error("Failed to store transaction metadata data:", error);
-    toast.remove(t.id);
-  }
+  return {
+    signature,
+    transactionPda: transactionPda.toBase58(),
+    transactionIndex: Number(newTransactionIndex),
+  };
 }

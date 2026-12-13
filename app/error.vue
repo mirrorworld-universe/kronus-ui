@@ -5,9 +5,10 @@ const props = defineProps<{
   error: NuxtError;
 }>();
 
+const notFound = computed(() => props.error.statusCode === 404);
+
 useSeoMeta({
-  title: "Page not found",
-  description: "We are sorry but this page could not be found."
+  title: () => notFound.value ? "Page not found" : "Something went wrong",
 });
 
 useHead({
@@ -21,6 +22,19 @@ watchEffect(() => console.error(props.error));
 
 <template>
   <UApp>
-    <UError :error="error" />
+    <main class="flex min-h-svh flex-col items-center justify-center gap-8 bg-(--k-ground) px-6 text-center">
+      <KronusMark />
+      <div class="space-y-3">
+        <h1 class="text-3xl font-semibold text-highlighted [font-stretch:118%]">
+          {{ notFound ? "This page doesn't exist" : "Something went wrong" }}
+        </h1>
+        <p class="mx-auto max-w-md text-balance text-muted">
+          {{ notFound
+            ? "Check the link, or go back to your multisigs."
+            : "Reload the page. If it happens again, the details are in the browser's console." }}
+        </p>
+      </div>
+      <UButton label="Back to my multisigs" @click="clearError({ redirect: '/' })" />
+    </main>
   </UApp>
 </template>

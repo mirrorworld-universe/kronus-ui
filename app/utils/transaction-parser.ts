@@ -1,12 +1,13 @@
 import { formatDistanceToNow } from "date-fns";
+import type { ApiTransaction } from "~/utils/backend";
 
 type ParsedTransaction = {
   transactionPda: string;
   createdBy: string;
   multisigAccount: string;
-  createdAt: string;
+  createdAt?: string;
   executedAt?: string;
-  createdAgo: string;
+  createdAgo?: string;
   executedAgo?: string;
   transactionLink: string;
   status: string;
@@ -19,41 +20,42 @@ type ParsedTransaction = {
   };
 };
 
+const ago = (d: Date) => formatDistanceToNow(d, { addSuffix: true });
+
+/**
+ * Summary fields for one row. Works when the proposal or transaction account is gone (closed, or a
+ * config/batch transaction): times and authors then come from the backend's history.
+ */
 export function classifyAndExtractTransaction(
   tx: any,
 ): ParsedTransaction {
-  const status = tx.proposal!.status.__kind;
-  const approvals = tx.proposal!.approved.length;
-  const rejections = tx.proposal!.rejected.length;
-  const timestamp = parseInt(tx.proposal!.status.timestamp.toNumber()) * 1000;
+  const backend: ApiTransaction | undefined = tx.__backend;
+  const proposal = tx.proposal ?? null;
+  const status: string = proposal?.status.__kind ?? tx.__status ?? "None";
+  const statusTime = proposal ? Number(proposal.status.timestamp.toNumber()) * 1000 : 0;
 
-  const date = new Date(timestamp);
-  const iso = date.toISOString();
+  const created = backend?.created?.blockTime ? new Date(backend.created.blockTime) : statusTime > 0 ? new Date(statusTime) : null;
+  const executed = backend?.executed?.blockTime
+    ? new Date(backend.executed.blockTime)
+    : status === "Executed" && statusTime > 0 ? new Date(statusTime) : null;
 
-  const createdAt = iso;
-  const createdAgo = formatDistanceToNow(date, { addSuffix: true });
-
-  const executedAt = status === "Executed" ? iso : undefined;
-  const executedAgo = status === "Executed" ? formatDistanceToNow(date, { addSuffix: true }) : undefined;
-
-  const link = `https://explorer.sonic.game/tx/${tx.transactionPda}`;
-
+  const signature = backend?.created?.signature;
   return {
     transactionPda: tx.transactionPda,
-    createdBy: tx.transaction!.creator.toBase58(),
-    multisigAccount: tx.transaction!.multisig.toBase58(),
-    createdAt,
-    executedAt,
-    createdAgo,
-    executedAgo,
-    transactionLink: link,
+    createdBy: tx.transaction?.creator.toBase58() ?? backend?.transaction?.creator ?? backend?.created?.by ?? "",
+    multisigAccount: tx.transaction?.multisig.toBase58() ?? proposal?.multisig.toBase58() ?? "",
+    createdAt: created?.toISOString(),
+    executedAt: executed?.toISOString(),
+    createdAgo: created ? ago(created) : undefined,
+    executedAgo: executed ? ago(executed) : undefined,
+    transactionLink: signature ? explorerUrl("tx", signature) : explorerUrl("address", tx.transactionPda),
     status,
-    approvals,
-    rejections,
+    approvals: proposal?.approved.length ?? backend?.proposal?.approved.length ?? 0,
+    rejections: proposal?.rejected.length ?? backend?.proposal?.rejected.length ?? 0,
     votes: {
-      approved: tx.proposal!.approved.map((key: any) => key.toBase58()),
-      rejected: tx.proposal!.rejected.map((key: any) => key.toBase58()),
-      cancelled: tx.proposal!.cancelled.map((key: any) => key.toBase58())
+      approved: proposal?.approved.map((key: any) => key.toBase58()) ?? backend?.proposal?.approved ?? [],
+      rejected: proposal?.rejected.map((key: any) => key.toBase58()) ?? backend?.proposal?.rejected ?? [],
+      cancelled: proposal?.cancelled.map((key: any) => key.toBase58()) ?? backend?.proposal?.cancelled ?? [],
     }
   };
 }

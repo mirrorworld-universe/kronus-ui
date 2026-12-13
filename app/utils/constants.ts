@@ -7,9 +7,10 @@ export const SUPPORTED_WALLETS = [
   "Nightly",
 ] as const;
 
+// List only nodes that follow the live chain: the connection manager switches to whichever answers
+// fastest. Helius's Sonic endpoint stopped updating in December 2026, so it's no longer listed.
 export const RPC_CONNECTION_TRANSPORTS = [
   "https://api.mainnet-alpha.sonic.game",
-  "https://sonic.helius-rpc.com"
 ];
 
 export const TESTNET_RPC_CONNECTION_TRANSPORTS = [

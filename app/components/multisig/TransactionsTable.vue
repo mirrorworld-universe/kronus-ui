@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import type { TableColumn } from "@nuxt/ui";
-import type * as _multisig from "@sqds/multisig";
 import type { UnwrapRef } from "vue";
 import ApproveButton from "./actions/ApproveButton.vue";
 import RejectButton from "./actions/RejectButton.vue";
 import ExecuteButton from "./actions/ExecuteButton.vue";
-import { NuxtLink } from "#components";
+import TransactionDetails from "./TransactionDetails.vue";
 import { useRefresh } from "~/composables/queries/useRefresh";
 import type { useTransactions } from "~/composables/queries/useTransactions";
-import { TransactionType, TransferAssetType } from "~~/server/validations/schemas";
+import { useVaultBalances } from "~/composables/queries/useVaultBalances";
+import type { IMultisig } from "~/types/squads";
+import { kronusApi } from "~/utils/backend";
+import { summarizeTransaction } from "~/utils/transaction-summary";
+
+/** One of useTransactions' parsedTransactions: the chain accounts plus the backend's decoded view. */
+type TransformedTransaction = UnwrapRef<Awaited<ReturnType<typeof useTransactions>>["parsedTransactions"]>[number];
+type TransactionRow = TransformedTransaction & { stale: boolean; status: string };
 
 const props = defineProps<{
   multisigPda: string;
-  transactions: {
-    transactionPda: string;
-    proposal: _multisig.generated.Proposal | null;
-    index: bigint;
-  }[];
+  transactions: TransformedTransaction[];
   transactionsQueryKey: string;
 }>();
 
@@ -24,21 +26,27 @@ const UButton = resolveComponent("UButton");
 
 const { network } = useConnection();
 
-const ONCHAIN_MULTISIG_QUERY_KEY = computed(() => keys.onchainMultisig(props.multisigPda, network.value));
-const { data: multisig } = useNuxtData<_multisig.generated.Multisig>(ONCHAIN_MULTISIG_QUERY_KEY.value);
-
-const data = computed(() => props.transactions.map((transaction) => {
-  const stale = (multisig.value
-    && Number(multisig.value.staleTransactionIndex) > Number(transaction.index)) || false;
+const data = computed<TransactionRow[]>(() => props.transactions.map((transaction) => {
+  const stale = transaction.__stale ?? false;
   return {
     ...transaction,
     stale,
-    status: stale ? "Stale" : transaction.proposal?.status.__kind || "None"
+    status: stale ? "Stale" : transaction.proposal?.status.__kind ?? transaction.__status ?? "None"
   };
 }));
 
 const TRANSACTIONS_PAGE_QUERY_KEY = computed(() => props.transactionsQueryKey);
 const { pending, refresh } = useRefresh(TRANSACTIONS_PAGE_QUERY_KEY);
+
+/** Has the backend re-read these transactions from chain, then reloads the page's rows. */
+async function refreshFromChain() {
+  pending.value = true;
+  try {
+    await kronusApi.refresh(network.value, props.multisigPda, props.transactions.map(t => Number(t.index)));
+  } finally {
+    await refresh();
+  }
+}
 
 const route = useRoute();
 const pageParam = computed(() => route.query.page as string);
@@ -56,225 +64,171 @@ watch(page, (newVal, oldVal) => {
   }
 });
 
-// type TransformedTransaction = {
-//   stale: boolean;
-//   status: string;
-//   transactionPda: string;
-//   proposalPda: string;
-//   metadata: UnwrapRef<Awaited<ReturnType<typeof useTransactions>>["parsedTransactions"]>[number];
-//   transaction: _multisig.generated.VaultTransaction | null;
-//   proposal: _multisig.generated.Proposal | null;
-//   index: bigint;
-// };
-
-type TransformedTransaction = UnwrapRef<Awaited<ReturnType<typeof useTransactions>>["parsedTransactions"]>[number];
-// const UButton = resolveComponent("UButton");
+const assistant = useAssistant();
 const UBadge = resolveComponent("UBadge");
-const UAvatar = resolveComponent("UAvatar");
-// 'Rejected', 'Approved', 'Executing', 'Executed', 'Cancelled'
-const statusToColor = (status: string) => {
-  switch (status) {
-    case "Active":
-      return "info";
-    case "Stale":
-      return "neutral";
-    case "Approved":
-      return "warning";
-    case "Executed":
-      return "success";
-    case "Rejected":
-      return "error";
-    default:
-      return "neutral";
-  }
-};
+const QuorumMeter = resolveComponent("QuorumMeter");
+const ProposalStatus = resolveComponent("ProposalStatus");
+const AddressLabel = resolveComponent("AddressLabel");
+const UIcon = resolveComponent("UIcon");
 
-function getVaultTransactionToken(transaction: TransformedTransaction, assetTransferType: TransferAssetType) {
-  const isSOL = assetTransferType === TransferAssetType.SOL;
+// The quorum every row's votes are counted against.
+const { data: multisigData } = useNuxtData<IMultisig>(keys.multisig(route.params.genesis_vault as string, network.value));
+const threshold = computed(() => multisigData.value?.threshold ?? 0);
+const voters = computed(() => multisigData.value?.voterCount ?? 0);
 
-  const vaultAccount = transaction.transaction!.message.accountKeys[1]!;
+// The vaults' balances name the token of a plain SPL transfer, which carries no mint or decimals.
+const vaultAddresses = computed(() => [...new Set(props.transactions.map(t => t.__backend.transaction?.vaultAddress).filter((v): v is string => !!v))]);
+const { balances, loading: balancesLoading } = useVaultBalances(vaultAddresses);
+const vaultTokens = computed(() => Object.values(balances.value).flatMap(b => b.tokens));
 
-  const { data: vaultBalanceQuery } = useNuxtData<FormattedTokenBalanceWithPrice[]>(keys.tokenBalances(vaultAccount?.toBase58(), network.value));
-  if (vaultBalanceQuery.value) {
-    return isSOL ? vaultBalanceQuery.value.find(token => token.symbol === "SOL") : vaultBalanceQuery.value.find(token => token.mint === transaction.__metadata.tokenMint);
-  }
-}
-
-const columns: TableColumn<TransformedTransaction>[] = [
+const columns: TableColumn<TransactionRow>[] = [
   {
-    accessorKey: "transaction",
-    header: undefined,
-    cell: ({ row }) => row.original.transaction?.index
+    id: "index",
+    header: "No.",
+    meta: { class: { th: "w-16" } },
+    cell: ({ row }) => h("span", { class: "figures text-muted" }, `#${String(row.original.index)}`),
   },
   {
-    accessorKey: "metadata",
-    header: undefined,
+    id: "what",
+    header: "What",
+    meta: { class: { td: "whitespace-normal" } },
     cell: ({ row }) => {
-      const isSendTransaction = row.original.__metadata.type === TransactionType.Send;
-      return h("div", {
-        class: "flex justify-start items-center gap-4"
-      }, [
-        h(UButton, {
-          icon: isSendTransaction ? "solar:arrow-right-up-linear" : "solar:code-bold-duotone",
-          variant: "soft",
-          size: "sm",
-          color: isSendTransaction ? "success" : "neutral",
-        }),
-        h("span", {
-
-        }, row.original.__metadata.type)
-      ]);
-    }
-  },
-  {
-    accessorKey: "transactionPda",
-    header: "Detail",
-    cell: ({ row }) => {
-      const isSendTransaction = row.original.__metadata.type === TransactionType.Send;
-      const isSOL = row.original.__metadata.assetType === TransferAssetType.SOL;
-
-      return h("div", {
-        class: "flex justify-start items-center gap-2"
-      }, isSendTransaction
-        ? [
-            h(UAvatar, {
-              src: isSOL ? "/sol.png" : getVaultTransactionToken(row.original, row.original.__metadata.assetType!)?.metadata?.image,
-              variant: "soft",
-              size: "xs",
-              color: isSendTransaction ? "success" : "neutral",
-            }),
-            h("span", [
-              isSOL
-                ? tokenAmountFormatter.format(parseSOLTransferInstruction(JSON.parse(JSON.stringify(row.original.transaction!.message)) as any as SolanaTransactionMessage).amountInSOL)
-                : tokenAmountFormatter.format(row.original.__metadata.amount)
+      const summary = summarizeTransaction(row.original.__metadata, vaultTokens.value, { loading: balancesLoading.value });
+      const memo = row.original.__metadata.description;
+      return h("div", { class: "min-w-56 max-w-md space-y-1" }, [
+        h("p", { class: "flex items-center gap-2 font-medium text-highlighted" }, [
+          h(UIcon, { name: summary.icon, class: "size-4 shrink-0 text-toned" }),
+          h("span", {}, [
+            summary.action,
+            summary.amount ? h("span", { class: "figures ms-[0.3em]" }, summary.amount) : null,
+            summary.unit ? ` ${summary.unit}` : null,
+            summary.caveat ? h("span", { class: "font-normal text-muted" }, ` (${summary.caveat})`) : null,
+          ]),
+          summary.fromNote
+            ? h(UBadge, { label: "amount from note", color: "neutral", variant: "outline", size: "sm", title: "From the proposer's note, not read from chain" })
+            : null,
+        ]),
+        summary.to
+          ? h("p", { class: "flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted" }, [
+              h("span", { class: "whitespace-nowrap" }, `to${summary.toTokenAccount ? " token account" : ""}`),
+              h(AddressLabel, { address: summary.to, seal: 16 }),
             ])
-          ]
-        : []);
-    }
-  },
-  {
-    accessorKey: "proposalPda",
-    header: "Proposal",
-    cell: ({ row }) => {
-      return h(NuxtLink, {
-        to: createSolanaExplorerUrl(row.getValue("proposalPda")),
-        target: "_blank",
-        class: "flex justify-start items-center gap-2 underline decoration-dotted transition-colors underline-offset-3 hover:text-primary",
-      }, () => [
-        h("pre", truncateMiddle(row.getValue("proposalPda")))
+          : null,
+        memo ? h("p", { class: "truncate text-xs text-muted", title: memo }, `“${memo}”`) : null,
       ]);
     }
   },
-
+  {
+    id: "votes",
+    header: "Votes",
+    cell: ({ row }) => {
+      const parsed = row.original.__parsed;
+      if (!threshold.value || (!row.original.proposal && !row.original.__backend.proposal)) return h("span", { class: "text-dimmed" }, "—");
+      return h(QuorumMeter, { approved: parsed.approvals, rejected: parsed.rejections, threshold: threshold.value, voters: voters.value });
+    }
+  },
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => h(UBadge, {
-      class: "rounded-full",
-      variant: "subtle",
-      color: statusToColor(row.getValue("status"))
-    }, () => row.getValue("status") === "Approved" ? "Ready" : row.getValue("status"))
+    cell: ({ row }) => h(ProposalStatus, { status: row.original.status })
   },
   {
-    accessorKey: "actions",
-    header: "Actions",
+    id: "actions",
+    header: () => h("span", { class: "sr-only" }, "Actions"),
     cell: ({ row }) => {
-      return h("div", {
-        class: "flex justify-start items-center gap-3",
-      },
-      [
-        h(ApproveButton, {
-          color: "neutral",
-          variant: "solid",
-          proposal: row.original.proposal!,
-          multisigPda: props.multisigPda,
-          transactionIndex: Number(row.original.index),
-          proposalStatus: row.original.proposal!.status.__kind,
-          transactionsPageQuery: props.transactionsQueryKey,
-          class: "cursor-pointer"
-        }),
-        h(RejectButton, {
-          color: "neutral",
-          variant: "soft",
-          proposal: row.original.proposal!,
-          multisigPda: props.multisigPda,
-          transactionIndex: Number(row.original.index),
-          proposalStatus: row.original.proposal!.status.__kind,
-          transactionsPageQuery: props.transactionsQueryKey,
-          class: "cursor-pointer"
-        }),
-        h(ExecuteButton, {
-          color: row.original.proposal!.status.__kind === "Approved" ? "success" : "neutral",
-          variant: "ghost",
-          proposal: row.original.proposal!,
-          multisigPda: props.multisigPda,
-          transactionIndex: Number(row.original.index),
-          proposalStatus: row.original.proposal!.status.__kind,
-          transactionsPageQuery: props.transactionsQueryKey,
-          class: "cursor-pointer"
-        }),
-      ]);
+      const proposalStatus = row.original.proposal?.status.__kind ?? row.original.__status;
+      // Closed accounts (and final statuses we only know from history) can't be acted on.
+      if (row.original.stale || (!row.original.proposal && proposalStatus !== "None")) return null;
+      const common = {
+        proposal: row.original.proposal,
+        multisigPda: props.multisigPda,
+        transactionIndex: Number(row.original.index),
+        proposalStatus,
+        backend: row.original.__backend,
+        transactionsPageQuery: props.transactionsQueryKey,
+        size: "sm",
+      };
+      if (proposalStatus === "Approved" || proposalStatus === "Executing") {
+        return h("div", { class: "flex justify-end" }, [h(ExecuteButton, { color: "primary", variant: "solid", ...common })]);
+      }
+      if (["None", "Draft", "Active"].includes(proposalStatus)) {
+        return h("div", { class: "flex justify-end gap-2" }, [
+          h(RejectButton, { color: "neutral", variant: "outline", ...common }),
+          h(ApproveButton, { color: "primary", variant: "solid", ...common }),
+        ]);
+      }
+      return null;
     }
   },
   {
     id: "expand",
+    meta: { class: { th: "w-20" } },
     cell: ({ row }) =>
-      h(UButton, {
-        "color": "neutral",
-        "variant": "ghost",
-        "icon": "i-lucide-chevron-down",
-        "square": true,
-        "aria-label": "Expand",
-        "class": "cursor-pointer",
-        "ui": {
-          leadingIcon: [
-            "transition-transform",
-            row.getIsExpanded() ? "duration-200 rotate-180" : ""
-          ]
-        },
-        "onClick": () => row.toggleExpanded()
-      })
+      h("div", { class: "flex items-center justify-end gap-1" }, [
+        // Opens the read-only assistant with a question about this transaction.
+        assistant.enabled.value && h(UButton, {
+          "color": "neutral",
+          "variant": "ghost",
+          "size": "sm",
+          "icon": "i-lucide-sparkles",
+          "square": true,
+          "aria-label": `Explain transaction #${String(row.original.index)}`,
+          "title": "Explain with the assistant",
+          "onClick": () => assistant.ask(`Explain transaction #${String(row.original.index)}: what it does, who has voted, and anything I should check before voting.`)
+        }),
+        h(UButton, {
+          "color": "neutral",
+          "variant": "ghost",
+          "size": "sm",
+          "icon": "i-lucide-chevron-down",
+          "square": true,
+          "aria-label": row.getIsExpanded() ? "Hide details" : "Show details",
+          "aria-expanded": row.getIsExpanded(),
+          "ui": {
+            leadingIcon: [
+              "transition-transform duration-200",
+              row.getIsExpanded() ? "rotate-180" : ""
+            ]
+          },
+          "onClick": () => row.toggleExpanded()
+        })
+      ])
   },
 ];
 </script>
 
 <template>
   <div class="space-y-4">
-    <div class="flex justify-between items-center">
-      <div class="flex justify-start items-center gap-3">
-        <h2 class="text-xl font-semibold">
-          Transactions
-        </h2>
-
-        <UButton
-          icon="i-lucide-refresh-cw"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          :loading="pending"
-          @click="() => refresh()"
-        />
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-muted">
+        Newest first. Votes and status as last read from chain.
+      </p>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        label="Re-read from chain"
+        size="sm"
+        color="neutral"
+        variant="outline"
+        :loading="pending"
+        @click="refreshFromChain"
+      />
     </div>
 
-    <!-- <div v-if="pending" class="flex justify-center py-8">
-      <UIcon name="line-md:loading-twotone-loop" class="size-4" />
-    </div> -->
-
-    <div v-if="data.length === 0" class="text-center py-8 text-secondary-100">
-      No transactions found for this multisig
+    <div v-if="data.length === 0" class="rounded-lg bg-default px-4 py-10 text-center text-sm text-muted ring ring-default">
+      No transactions yet. Proposals made with this multisig show up here.
     </div>
 
     <UTable
       v-else
       :data="data"
-      class="flex-1"
       :columns="columns"
+      class="rounded-lg bg-default ring ring-default"
+      :ui="{ tr: 'data-[expanded=true]:bg-elevated/40' }"
     >
       <template #expanded="{ row }">
-        <UCard variant="soft">
-          <pre>{{ row }}</pre>
-        </UCard>
+        <div class="px-1 py-2">
+          <TransactionDetails :backend="row.original.__backend" :multisig-address="multisigPda" />
+        </div>
       </template>
     </UTable>
   </div>

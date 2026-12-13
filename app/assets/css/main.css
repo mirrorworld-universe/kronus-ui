@@ -1,18 +1,196 @@
 @import "tailwindcss" theme(static);
-@import "@nuxt/ui-pro";
+@import "@nuxt/ui";
 
+/*
+ * Kronus design tokens.
+ *
+ * The look borrows from security printing (banknotes, share certificates): intaglio-green ink,
+ * cool graphite paper, brass for what is waiting on signatures and cinnabar for rejection. Every
+ * address gets a rosette drawn from its full key (components/KeySeal.vue), the way a note carries a
+ * guilloché that is hard to imitate.
+ *
+ * Type: Archivo for the interface, using its width axis for figures and headings; Atkinson
+ * Hyperlegible Mono for addresses and signatures, built so that similar characters can't be confused.
+ */
 @theme static {
-  --font-sans: 'Public Sans', sans-serif;
+  --font-sans: "Archivo Variable", "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-green-50: #EFFDF5;
-  --color-green-100: #D9FBE8;
-  --color-green-200: #B3F5D1;
-  --color-green-300: #75EDAE;
-  --color-green-400: #00DC82;
-  --color-green-500: #00C16A;
-  --color-green-600: #00A155;
-  --color-green-700: #007F45;
-  --color-green-800: #016538;
-  --color-green-900: #0A5331;
-  --color-green-950: #052E16;
+  /* Primary: the green of intaglio banknote ink. */
+  --color-intaglio-50: oklch(0.972 0.018 168);
+  --color-intaglio-100: oklch(0.944 0.034 168);
+  --color-intaglio-200: oklch(0.89 0.058 168);
+  --color-intaglio-300: oklch(0.815 0.082 168);
+  --color-intaglio-400: oklch(0.72 0.096 168);
+  --color-intaglio-500: oklch(0.61 0.098 168);
+  --color-intaglio-600: oklch(0.52 0.09 168);
+  --color-intaglio-700: oklch(0.44 0.078 168);
+  --color-intaglio-800: oklch(0.37 0.064 168);
+  --color-intaglio-900: oklch(0.305 0.05 168);
+  --color-intaglio-950: oklch(0.225 0.038 168);
+
+  /* Neutral: cool graphite, barely tinted toward the ink. */
+  --color-graphite-50: oklch(0.982 0.003 200);
+  --color-graphite-100: oklch(0.957 0.004 200);
+  --color-graphite-200: oklch(0.917 0.006 200);
+  --color-graphite-300: oklch(0.862 0.008 200);
+  --color-graphite-400: oklch(0.72 0.01 200);
+  --color-graphite-500: oklch(0.585 0.012 200);
+  --color-graphite-600: oklch(0.49 0.012 200);
+  --color-graphite-700: oklch(0.405 0.011 200);
+  --color-graphite-800: oklch(0.305 0.01 200);
+  --color-graphite-900: oklch(0.23 0.009 200);
+  --color-graphite-950: oklch(0.175 0.008 200);
+
+  /* Warning: brass, for anything waiting on signatures. */
+  --color-brass-50: oklch(0.975 0.025 75);
+  --color-brass-100: oklch(0.95 0.05 75);
+  --color-brass-200: oklch(0.905 0.085 75);
+  --color-brass-300: oklch(0.85 0.115 75);
+  --color-brass-400: oklch(0.79 0.135 75);
+  --color-brass-500: oklch(0.72 0.14 75);
+  --color-brass-600: oklch(0.63 0.13 75);
+  --color-brass-700: oklch(0.53 0.11 75);
+  --color-brass-800: oklch(0.44 0.09 75);
+  --color-brass-900: oklch(0.37 0.072 75);
+  --color-brass-950: oklch(0.27 0.055 75);
+
+  /* Error: cinnabar, the red of seal wax. */
+  --color-cinnabar-50: oklch(0.97 0.015 30);
+  --color-cinnabar-100: oklch(0.94 0.035 30);
+  --color-cinnabar-200: oklch(0.885 0.065 30);
+  --color-cinnabar-300: oklch(0.81 0.105 30);
+  --color-cinnabar-400: oklch(0.72 0.15 30);
+  --color-cinnabar-500: oklch(0.64 0.18 30);
+  --color-cinnabar-600: oklch(0.57 0.185 30);
+  --color-cinnabar-700: oklch(0.5 0.17 30);
+  --color-cinnabar-800: oklch(0.43 0.145 30);
+  --color-cinnabar-900: oklch(0.37 0.12 30);
+  --color-cinnabar-950: oklch(0.27 0.09 30);
+
+  /* Info and secondary: steel blue. */
+  --color-steel-50: oklch(0.972 0.012 245);
+  --color-steel-100: oklch(0.945 0.025 245);
+  --color-steel-200: oklch(0.895 0.045 245);
+  --color-steel-300: oklch(0.82 0.07 245);
+  --color-steel-400: oklch(0.72 0.095 245);
+  --color-steel-500: oklch(0.62 0.11 245);
+  --color-steel-600: oklch(0.53 0.11 245);
+  --color-steel-700: oklch(0.455 0.1 245);
+  --color-steel-800: oklch(0.38 0.085 245);
+  --color-steel-900: oklch(0.31 0.065 245);
+  --color-steel-950: oklch(0.23 0.05 245);
+}
+
+:root {
+  --ui-radius: 0.25rem;
+
+  /* Light: deep inks on white, so text and filled buttons clear WCAG AA. */
+  --ui-primary: var(--ui-color-primary-700);
+  --ui-secondary: var(--ui-color-secondary-600);
+  --ui-success: var(--ui-color-success-700);
+  --ui-info: var(--ui-color-info-600);
+  --ui-warning: var(--ui-color-warning-700);
+  --ui-error: var(--ui-color-error-600);
+
+  --ui-text-dimmed: var(--ui-color-neutral-500);
+  --ui-text-muted: var(--ui-color-neutral-600);
+  --ui-text-toned: var(--ui-color-neutral-700);
+  --ui-text: var(--ui-color-neutral-800);
+  --ui-text-highlighted: var(--ui-color-neutral-950);
+  --ui-text-inverted: #fff;
+  --ui-bg: #fff;
+  --ui-bg-muted: var(--ui-color-neutral-50);
+  --ui-bg-elevated: var(--ui-color-neutral-100);
+  --ui-bg-accented: var(--ui-color-neutral-200);
+  --ui-bg-inverted: var(--ui-color-neutral-950);
+  --ui-border: var(--ui-color-neutral-200);
+  --ui-border-muted: var(--ui-color-neutral-100);
+  --ui-border-accented: var(--ui-color-neutral-300);
+  --ui-border-inverted: var(--ui-color-neutral-950);
+
+  /* The sidebar and the page behind panels: graphite paper. */
+  --k-ground: var(--ui-color-neutral-50);
+  /* Key seals: ink lightness and chroma, and the disc behind them. */
+  --k-seal-l: 0.47;
+  --k-seal-c: 0.11;
+  --k-seal-bg-l: 0.955;
+  --k-seal-bg-c: 0.025;
+}
+
+.dark {
+  --ui-primary: var(--ui-color-primary-300);
+  --ui-secondary: var(--ui-color-secondary-300);
+  --ui-success: var(--ui-color-success-300);
+  --ui-info: var(--ui-color-info-300);
+  --ui-warning: var(--ui-color-warning-400);
+  --ui-error: var(--ui-color-error-400);
+
+  --ui-text-dimmed: var(--ui-color-neutral-500);
+  --ui-text-muted: var(--ui-color-neutral-400);
+  --ui-text-toned: var(--ui-color-neutral-300);
+  --ui-text: var(--ui-color-neutral-200);
+  --ui-text-highlighted: var(--ui-color-neutral-50);
+  --ui-text-inverted: var(--ui-color-neutral-950);
+  --ui-bg: var(--ui-color-neutral-900);
+  --ui-bg-muted: oklch(0.255 0.009 200);
+  --ui-bg-elevated: oklch(0.27 0.01 200);
+  --ui-bg-accented: oklch(0.32 0.01 200);
+  --ui-bg-inverted: var(--ui-color-neutral-50);
+  --ui-border: oklch(0.31 0.01 200);
+  --ui-border-muted: oklch(0.27 0.01 200);
+  --ui-border-accented: oklch(0.4 0.011 200);
+  --ui-border-inverted: var(--ui-color-neutral-50);
+
+  --k-ground: var(--ui-color-neutral-950);
+  --k-seal-l: 0.8;
+  --k-seal-c: 0.1;
+  --k-seal-bg-l: 0.3;
+  --k-seal-bg-c: 0.035;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--k-ground);
+  }
+
+  /* Tailwind 4 leaves buttons with the default arrow; anything clickable shows a pointer. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklch, var(--ui-primary) 28%, transparent);
+  }
+}
+
+/* Figures set like a ledger: lining, tabular, slightly expanded. */
+@utility figures {
+  font-variant-numeric: lining-nums tabular-nums;
+  font-stretch: 112.5%;
+}
+
+/* An address or signature: hyperlegible mono, tabular, no ligatures. */
+@utility key-text {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: 0.01em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

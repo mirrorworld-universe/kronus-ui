@@ -1,4 +1,4 @@
-import { TransferAssetType } from "~~/server/validations/schemas";
+import { TransferAssetType } from "~/utils/schemas";
 /**
  * Interface representing a Solana transaction message
  */

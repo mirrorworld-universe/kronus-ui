@@ -34,7 +34,7 @@ function handleCancel() {
 <template>
   <UDashboardPanel id="create">
     <template #header>
-      <UDashboardNavbar title="Create New Multisig" :ui="{ right: 'gap-3' }">
+      <UDashboardNavbar title="Create a multisig" :ui="{ right: 'gap-3' }">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>

@@ -33,7 +33,8 @@ export function useMultisig(
             `on ${network.value}`
           );
           throw new Error(
-            `Unable to find Multisig account at ${multisigAddress.value} on ${network.value}`
+            `Unable to find Multisig account at ${multisigAddress.value} on ${network.value}`,
+            { cause: error }
           );
         }
 

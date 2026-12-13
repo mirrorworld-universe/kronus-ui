@@ -1,0 +1,23 @@
+name: release
+
+# Builds Dockerfile.web through sonic-k8s-cluster's release workflow and pushes it to ECR as
+# kronus-ui/web, tagged with the commit's first 12 hex digits: staging from the staging
+# branch, production from main. Copy the tag from the run's summary into the kronus-web chart
+# in sonic-k8s-cluster.
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: read
+      id-token: write
+    uses: mirrorworld-universe/sonic-k8s-cluster/.github/workflows/release.yml@main

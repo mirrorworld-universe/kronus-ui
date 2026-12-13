@@ -3,12 +3,12 @@ import { useGenesisVault } from "~/composables/queries/useGenesisVault";
 import { useMultisig } from "~/composables/queries/useMultisigs";
 import { useRefresh } from "~/composables/queries/useRefresh";
 import { useTransactions } from "~/composables/queries/useTransactions";
+import { usePendingTransactions } from "~/composables/queries/usePendingTransactions";
 import type { IMultisig, IVault } from "~/types/squads";
 import { useConnection } from "~/composables/useConnection";
 import { NETWORK_OPTIONS } from "~/utils/constants";
 
 const route = useRoute();
-const toast = useToast();
 const router = useRouter();
 
 const { walletAddress, connected } = useWalletConnection();
@@ -16,7 +16,8 @@ const isWalletConnected = computed(() => !!walletAddress.value && connected.valu
 const open = ref(false);
 
 const { network, setNetwork } = useConnection();
-const networkOptions = ref(NETWORK_OPTIONS);
+const networkItems = NETWORK_OPTIONS.map(option => ({ label: `Sonic ${option.value}`, value: option.value }));
+const isTestnet = computed(() => network.value === "testnet");
 
 // use mainnet if no network is provided and force URL to update
 if (!route.query.network) {
@@ -38,7 +39,7 @@ watch(() => MULTISIG_QUERY_KEY.value, async (newMultisigQueryKey, oldMultisigQue
   if (newMultisigQueryKey !== oldMultisigQueryKey) {
     console.debug("genesis vault changed. invalidating multisig query data...");
     await refreshMultisig(async () => {
-      await useAsyncData(newMultisigQueryKey, () => $fetch(`/api/multisigs/${genesisVault.value}?network=${network.value}`));
+      await useAsyncData(newMultisigQueryKey, () => fetchMultisigByVault(network.value, genesisVault.value));
     });
   }
 });
@@ -54,7 +55,6 @@ watch(network, (newNetwork) => {
   }
 });
 
-
 const multisigAddress = computed(() => multisig.value?.id || "");
 const _ = await useMultisig(multisigAddress);
 
@@ -62,14 +62,19 @@ const CURRENT_MULTISIG_QUERY_KEY = computed(() => keys.vaults(multisigAddress.va
 
 const treasuryAccounts = computed(() => (useNuxtData<IVault[]>(CURRENT_MULTISIG_QUERY_KEY.value).data.value!) || treasuryAccountsFallback.value);
 
-const { TRANSACTIONS_PAGE_QUERY_KEY, transactions } = await useTransactions();
+const { TRANSACTIONS_PAGE_QUERY_KEY } = await useTransactions();
 
-const pendingTransactionsCount = computed(() => transactions.value.filter(tx => tx.proposal?.status.__kind === "Active").length);
+// Proposals waiting for votes or an execution: the same list the overview shows.
+const { data: pendingTransactions, refresh: refreshPending } = usePendingTransactions(multisigAddress);
+const pendingTransactionsCount = computed(() => pendingTransactions.value.filter(p => p.status === "Active" || p.status === "Approved").length);
 const isTreasuryActiveRoute = computed(() => route.path === `/squads/${genesisVault.value}/treasury?network=${network.value}`);
+
+const assistant = useAssistant();
+onMounted(() => assistant.load());
 
 const isTreasuryCollapsed = ref(true);
 const links = computed(() => [[{
-  label: "Dashboard",
+  label: "Overview",
   icon: "i-lucide-layout-dashboard",
   to: `/squads/${genesisVault.value}/home?network=${network.value}`,
   onSelect: () => {
@@ -80,7 +85,9 @@ const links = computed(() => [[{
   label: "Transactions",
   icon: "i-lucide-zap",
   to: `/squads/${genesisVault.value}/transactions?network=${network.value}`,
-  badge: pendingTransactionsCount.value,
+  badge: pendingTransactionsCount.value
+    ? { label: String(pendingTransactionsCount.value), color: "warning" as const, variant: "subtle" as const }
+    : undefined,
   onSelect: () => {
     open.value = false;
   }
@@ -99,7 +106,7 @@ const links = computed(() => [[{
   to: `/squads/${genesisVault.value}/treasury?network=${network.value}`,
   type: "link",
   as: "a",
-  class: isTreasuryActiveRoute.value ? `text-(--ui-primary) hover:text-(--ui-primary) before:bg-(--ui-bg-elevated) [&>span.iconify]:text-(--ui-primary)` : undefined,
+  class: isTreasuryActiveRoute.value ? "text-highlighted before:bg-elevated [&>span.iconify]:text-primary" : undefined,
   onSelect: (e: Event) => {
     e.preventDefault();
     open.value = false;
@@ -110,29 +117,23 @@ const links = computed(() => [[{
   children: treasuryAccounts.value?.map(account => ({
     label: account.name.length > 20 ? `${account.name.slice(0, 20)}...` : account.name,
     to: `/squads/${genesisVault.value}/treasury/${account.publicKey}?network=${network.value}`,
-    icon: "line-md:security",
     onSelect: () => {
       open.value = false;
     }
   })) || [],
 },
-
-], [
-/**
- * {
-  label: "Feedback",
-  icon: "i-lucide-message-circle",
-  to: "https://github.com/nuxt-ui-pro/dashboard",
-  target: "_blank"
-}, {
-  label: "Help & Support",
-  icon: "i-lucide-info",
-  to: "https://github.com/nuxt/ui-pro",
-  target: "_blank"
-}
- */
-
-]]);
+// Shown only when the API has the assistant set up.
+...(assistant.enabled.value
+  ? [{
+      label: "Ask the assistant",
+      icon: "i-lucide-sparkles",
+      onSelect: () => {
+        open.value = false;
+        assistant.ask();
+      }
+    }]
+  : []),
+], []]);
 
 const groups = computed(() => [{
   id: "links",
@@ -151,31 +152,9 @@ const groups = computed(() => [{
 
 const { refresh } = useRefresh(TRANSACTIONS_PAGE_QUERY_KEY);
 
-onMounted(async () => {
+onMounted(() => {
   emitter.on("transactions:refresh", refresh);
-
-  const cookie = useCookie("cookie-consent");
-  if (cookie.value === "accepted") {
-    return;
-  }
-
-  toast.add({
-    title: "We use first-party cookies to enhance your experience on our website.",
-    duration: 0,
-    close: false,
-    actions: [{
-      label: "Accept",
-      color: "neutral",
-      variant: "outline",
-      onClick: () => {
-        cookie.value = "accepted";
-      }
-    }, {
-      label: "Opt out",
-      color: "neutral",
-      variant: "ghost"
-    }]
-  });
+  emitter.on("transactions:refresh", () => refreshPending());
 });
 </script>
 
@@ -183,29 +162,31 @@ onMounted(async () => {
   <Suspense>
     <UDashboardGroup unit="rem">
       <template v-if="isWalletConnected">
+        <!-- Testnet gets a brass rule across the top, so it is never mistaken for mainnet. -->
+        <div v-if="isTestnet" class="pointer-events-none fixed inset-x-0 top-0 z-50 h-[3px] bg-warning" aria-hidden="true" />
+
         <UDashboardSidebar
           id="default"
           v-model:open="open"
           collapsible
           resizable
-          class="bg-(--ui-bg-elevated)/25"
-          :ui="{ footer: 'lg:border-t lg:border-(--ui-border)' }"
+          :default-size="16"
+          :min-size="14"
+          :max-size="22"
+          :ui="{ header: 'gap-2', footer: 'border-t border-default py-3 flex-col items-stretch gap-2' }"
         >
           <template #header="{ collapsed }">
-            <MultisigsMenu :collapsed="collapsed" />
+            <KronusMark :collapsed="collapsed" />
+            <UDashboardSearchButton
+              v-if="!collapsed"
+              collapsed
+              class="ms-auto text-muted"
+              :kbds="[]"
+            />
           </template>
 
           <template #default="{ collapsed }">
-
-            <UFormField label="Network" class="w-full mb-2">
-              <USelect
-                v-model="network"
-                :items="networkOptions.map(option => option.value)"
-                placeholder="Select network"
-                class="w-full"
-              />
-            </UFormField>
-            <UDashboardSearchButton :collapsed="collapsed" class="bg-transparent ring-(--ui-border)" />
+            <MultisigsMenu :collapsed="collapsed" />
 
             <UNavigationMenu
               :collapsed="collapsed"
@@ -222,7 +203,30 @@ onMounted(async () => {
           </template>
 
           <template #footer="{ collapsed }">
-            <UserMenu :collapsed="collapsed" />
+            <div class="flex items-center gap-1.5" :class="collapsed && 'flex-col'">
+              <USelect
+                v-if="!collapsed"
+                v-model="network"
+                :items="networkItems"
+                value-key="value"
+                aria-label="Network"
+                color="neutral"
+                variant="ghost"
+                class="min-w-0 flex-1"
+                :ui="{ base: 'ps-6', leading: 'ps-2.5' }"
+              >
+                <template #leading>
+                  <span class="size-2 rounded-full" :class="isTestnet ? 'bg-warning' : 'bg-primary'" />
+                </template>
+              </USelect>
+              <span
+                v-else
+                class="size-2 rounded-full"
+                :class="isTestnet ? 'bg-warning' : 'bg-primary'"
+                :title="`Sonic ${network}`"
+              />
+              <UColorModeButton color="neutral" variant="ghost" class="text-muted" />
+            </div>
           </template>
         </UDashboardSidebar>
 
@@ -232,6 +236,7 @@ onMounted(async () => {
 
         <template v-if="multisigAddress">
           <MultisigSendTokensModal :multisig-address="multisigAddress" />
+          <AssistantPanel v-if="assistant.enabled.value" :multisig-address="multisigAddress" />
         </template>
       </template>
       <template v-else>
@@ -241,7 +246,7 @@ onMounted(async () => {
 
     <template #fallback>
       <div class="h-screen flex flex-col justify-center items-center gap-5 w-full">
-        <UIcon name="svg-spinners:bars-rotate-fade" />
+        <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" />
       </div>
     </template>
   </Suspense>

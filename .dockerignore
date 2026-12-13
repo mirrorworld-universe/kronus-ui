@@ -1,0 +1,17 @@
+# The Dockerfiles copy only what they name; this keeps local state and secrets out of the build
+# context as well.
+.git
+.env
+.env.*
+.npmrc
+node_modules
+.output
+.nuxt
+.nitro
+.data
+.cache
+dist
+supabase
+*.pem
+*.key
+*keypair*.json
